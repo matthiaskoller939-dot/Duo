@@ -1,6 +1,13 @@
 package app.duo.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +68,26 @@ fun DuoApp(vm: DuoViewModel) {
     val haptic = LocalHapticFeedback.current
     val extras = DuoTheme.extras
     val listState = rememberLazyListState()
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val text = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (r.resultCode == Activity.RESULT_OK && !text.isNullOrBlank()) {
+            task = text
+            vm.clearMessages()
+            vm.start(text)
+        }
+    }
+    fun listen() {
+        try {
+            speech.launch(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Was möchtest du bauen?")
+            )
+        } catch (e: ActivityNotFoundException) {
+            vm.showError("Spracheingabe ist auf diesem Handy nicht verfügbar. Installiere die Google-App oder nutze die Tastatur.")
+        }
+    }
 
     LaunchedEffect(Unit) { vm.onAppStart() }
     LaunchedEffect(s.msgs.size, s.msgs.lastOrNull()?.text?.length) {
@@ -148,9 +175,10 @@ fun DuoApp(vm: DuoViewModel) {
                 ),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DuoButton("🎤 Sprechen", onClick = { listen() }, modifier = Modifier.weight(1f))
                 DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task) }, modifier = Modifier.weight(1f))
-                DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
             }
+            DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -174,6 +202,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var token by mutableStateOf(p.githubToken)
     var rounds by mutableStateOf(p.maxRounds.toString())
     var show by mutableStateOf(false)
+    var voice by mutableStateOf(p.voiceOut)
 
     @Composable
     fun field(label: String, value: String, secret: Boolean = false, set: (String) -> Unit) = OutlinedTextField(
@@ -183,7 +212,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -197,6 +226,10 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 field("Gemini API-Key", gk, true) { gk = it }
                 field("Gemini Modell", gm) { gm = it }
                 TextButton(onClick = { show = !show }) { Text(if (show) "Keys verbergen" else "Keys anzeigen") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Antworten vorlesen", modifier = Modifier.weight(1f))
+                    Switch(checked = voice, onCheckedChange = { voice = it })
+                }
                 field("Maximale Runden", rounds) { rounds = it.filter(Char::isDigit) }
                 Text("Updates und eigene APK", style = MaterialTheme.typography.titleMedium)
                 field("GitHub-Repo (name/repo)", repo) { repo = it }

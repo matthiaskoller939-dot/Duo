@@ -16,6 +16,7 @@ class Prefs(ctx: Context) {
     var repo: String get() = get("repo", BuildConfig.GITHUB_REPO).ifBlank { BuildConfig.GITHUB_REPO }; set(v) = put("repo", v)
     var maxRounds: Int get() = sp.getInt("rounds", 5); set(v) = sp.edit().putInt("rounds", v.coerceIn(1, 10)).apply()
     var githubToken: String get() = get("gt", ""); set(v) = put("gt", v)
+    var voiceOut: Boolean get() = sp.getBoolean("voice", true); set(v) = sp.edit().putBoolean("voice", v).apply()
     var iconSpec: String get() = get("icon", ""); set(v) = put("icon", v)
     val hasKeys get() = claudeKey.isNotBlank() && geminiKey.isNotBlank()
 }

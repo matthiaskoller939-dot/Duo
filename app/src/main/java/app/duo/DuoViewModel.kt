@@ -2,6 +2,7 @@ package app.duo
 
 import android.app.Application
 import android.content.Intent
+import android.speech.tts.TextToSpeech
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class Mode { Project, Icon }
 
@@ -48,6 +50,11 @@ data class UiState(
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     val prefs = Prefs(app)
+    private var ttsReady = false
+    private val tts: TextToSpeech = TextToSpeech(app) { st ->
+        if (st == TextToSpeech.SUCCESS) { ttsReady = true; ttsEngine().language = Locale.GERMAN }
+    }
+    private fun ttsEngine() = tts
     private val _ui = MutableStateFlow(UiState(iconBitmap = loadIcon()))
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     private var job: Job? = null
@@ -95,7 +102,25 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun clearMessages() = _ui.update { it.copy(error = null, info = null) }
 
+    fun showError(msg: String) = _ui.update { it.copy(error = msg) }
+
+    /** Liest Antworten vor: Claude mit tieferer, Gemini mit hellerer Stimmlage. */
+    private fun speak(who: Author, id: Long, text: String) {
+        if (!prefs.voiceOut || !ttsReady) return
+        val clean = text.replace(Regex("[^\\p{L}\\p{N}\\p{P}\\s]"), "").trim()
+        if (clean.isEmpty()) return
+        tts.setPitch(if (who == Author.Claude) 0.9f else 1.15f)
+        tts.setSpeechRate(1.05f)
+        tts.speak(clean, TextToSpeech.QUEUE_ADD, null, "m$id")
+    }
+
+    override fun onCleared() {
+        tts.stop(); tts.shutdown()
+        super.onCleared()
+    }
+
     fun stop() {
+        tts.stop()
         job?.cancel()
         _ui.update { it.copy(running = false, msgs = it.msgs.filterNot { m -> m.thinking }) }
     }
@@ -113,6 +138,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(error = "Bitte zuerst beide API-Keys in den Einstellungen eintragen.") }
                 return@launch
             }
+            tts.stop()
             val claude: Ai = ClaudeAi(prefs.claudeKey.trim(), prefs.claudeModel.trim())
             val gemini: Ai = GeminiAi(prefs.geminiKey.trim(), prefs.geminiModel.trim())
             val max = prefs.maxRounds
@@ -136,7 +162,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         val (body, agree) = splitStatus(raw)
                         log += who to body
                         if (agree) { if (who == Author.Claude) cA = true else gA = true } else { cA = false; gA = false }
-                        reveal(id, who, display(body, mode), objection = !agree && log.size > 1)
+                        val shown = display(body, mode)
+                        speak(who, id, shown)
+                        reveal(id, who, shown, objection = !agree && log.size > 1)
                         _ui.update { it.copy(claudeAgree = cA, geminiAgree = gA) }
                         if (cA && gA) { agreed = true; break@loop }
                     }
