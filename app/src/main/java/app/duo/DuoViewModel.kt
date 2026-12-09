@@ -46,6 +46,7 @@ data class UiState(
     val iconBitmap: ImageBitmap? = null,
     val update: UpdateInfo? = null,
     val updateProgress: Float? = null,
+    val wantListen: Boolean = false,
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -102,6 +103,34 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun clearMessages() = _ui.update { it.copy(error = null, info = null) }
 
+    fun consumeListen() = _ui.update { it.copy(wantListen = false) }
+
+    /** Alle Einstellungen als ein Text zum Übertragen aufs nächste Handy (enthält die Keys!). */
+    fun exportConfig(): String {
+        val o = org.json.JSONObject()
+            .put("ck", prefs.claudeKey).put("gk", prefs.geminiKey)
+            .put("cm", prefs.claudeModel).put("gm", prefs.geminiModel)
+            .put("repo", prefs.repo).put("rounds", prefs.maxRounds)
+            .put("voice", prefs.voiceOut).put("loop", prefs.voiceLoop)
+        return "DUO1:" + android.util.Base64.encodeToString(o.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
+    }
+
+    fun importConfig(text: String): Boolean = runCatching {
+        val t = text.trim()
+        require(t.startsWith("DUO1:"))
+        val o = org.json.JSONObject(String(android.util.Base64.decode(t.removePrefix("DUO1:"), android.util.Base64.URL_SAFE)))
+        prefs.claudeKey = o.optString("ck"); prefs.geminiKey = o.optString("gk")
+        prefs.claudeModel = o.optString("cm", prefs.claudeModel); prefs.geminiModel = o.optString("gm", prefs.geminiModel)
+        o.optString("repo").takeIf { it.contains('/') }?.let { prefs.repo = it }
+        prefs.maxRounds = o.optInt("rounds", 5)
+        prefs.voiceOut = o.optBoolean("voice", true); prefs.voiceLoop = o.optBoolean("loop", false)
+        _ui.update { it.copy(info = "Einstellungen übernommen. Beide Keys sind jetzt eingetragen.", error = null) }
+        true
+    }.getOrElse {
+        _ui.update { s -> s.copy(error = "Import fehlgeschlagen. Der Text in der Zwischenablage stammt nicht aus Duo.") }
+        false
+    }
+
     fun showError(msg: String) = _ui.update { it.copy(error = msg) }
 
     /** Liest Antworten vor: Claude mit tieferer, Gemini mit hellerer Stimmlage. */
@@ -131,7 +160,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         Mode.Icon,
     )
 
-    fun start(task: String, mode: Mode = Mode.Project) {
+    fun start(task: String, mode: Mode = Mode.Project, keepChat: Boolean = false) {
         if (job?.isActive == true || task.isBlank()) return
         job = viewModelScope.launch {
             if (!prefs.hasKeys) {
@@ -142,9 +171,15 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             val claude: Ai = ClaudeAi(prefs.claudeKey.trim(), prefs.claudeModel.trim())
             val gemini: Ai = GeminiAi(prefs.geminiKey.trim(), prefs.geminiModel.trim())
             val max = prefs.maxRounds
+            val carry = if (keepChat) _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }.takeLast(6)
+                .joinToString("\n") { "[${it.author.name}] ${it.text}" } else ""
+            val goal = if (carry.isNotBlank()) "Frühere Unterhaltung:\n$carry\n\nNeue Nachricht des Nutzers: $task" else task
             _ui.update {
-                it.copy(msgs = emptyList(), round = 1, maxRounds = max, running = true, agreed = false, mode = mode,
-                    claudeAgree = false, geminiAgree = false, error = null, info = null)
+                it.copy(
+                    msgs = if (keepChat) it.msgs + Msg(nextId++, Author.User, task) else emptyList(),
+                    round = 1, maxRounds = max, running = true, agreed = false, mode = mode,
+                    claudeAgree = false, geminiAgree = false, error = null, info = null, wantListen = false,
+                )
             }
             val log = mutableListOf<Pair<Author, String>>()
             var cA = false
@@ -158,7 +193,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         current = who
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
-                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(task, log, mode))
+                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(goal, log, mode))
                         val (body, agree) = splitStatus(raw)
                         log += who to body
                         if (agree) { if (who == Author.Claude) cA = true else gA = true } else { cA = false; gA = false }
@@ -170,6 +205,14 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                     }
                 }
                 finish(mode, log, agreed)
+                if (mode == Mode.Project && prefs.voiceLoop) {
+                    if (prefs.voiceOut) {
+                        delay(400)
+                        var n = 0
+                        while (tts.isSpeaking && n < 1800) { delay(100); n++ }
+                    }
+                    _ui.update { it.copy(wantListen = true) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

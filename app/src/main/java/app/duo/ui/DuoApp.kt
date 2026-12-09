@@ -8,6 +8,8 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +75,7 @@ fun DuoApp(vm: DuoViewModel) {
         if (r.resultCode == Activity.RESULT_OK && !text.isNullOrBlank()) {
             task = text
             vm.clearMessages()
-            vm.start(text)
+            vm.start(text, keepChat = vm.prefs.voiceLoop)
         }
     }
     fun listen() {
@@ -90,6 +92,7 @@ fun DuoApp(vm: DuoViewModel) {
     }
 
     LaunchedEffect(Unit) { vm.onAppStart() }
+    LaunchedEffect(s.wantListen) { if (s.wantListen) { vm.consumeListen(); listen() } }
     LaunchedEffect(s.msgs.size, s.msgs.lastOrNull()?.text?.length) {
         if (s.msgs.isNotEmpty()) listState.scrollToItem(s.msgs.lastIndex)
     }
@@ -176,7 +179,7 @@ fun DuoApp(vm: DuoViewModel) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DuoButton("🎤 Sprechen", onClick = { listen() }, modifier = Modifier.weight(1f))
-                DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task) }, modifier = Modifier.weight(1f))
+                DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task, keepChat = vm.prefs.voiceLoop) }, modifier = Modifier.weight(1f))
             }
             DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
         }
@@ -203,6 +206,8 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var rounds by mutableStateOf(p.maxRounds.toString())
     var show by mutableStateOf(false)
     var voice by mutableStateOf(p.voiceOut)
+    var loop by mutableStateOf(p.voiceLoop)
+    val clip = LocalClipboardManager.current
 
     @Composable
     fun field(label: String, value: String, secret: Boolean = false, set: (String) -> Unit) = OutlinedTextField(
@@ -212,7 +217,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.voiceOut = voice; p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.voiceLoop = loop; p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -230,7 +235,17 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                     Text("Antworten vorlesen", modifier = Modifier.weight(1f))
                     Switch(checked = voice, onCheckedChange = { voice = it })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Dauer-Sprachmodus (hört nach jeder Antwort wieder zu)", modifier = Modifier.weight(1f))
+                    Switch(checked = loop, onCheckedChange = { loop = it })
+                }
                 field("Maximale Runden", rounds) { rounds = it.filter(Char::isDigit) }
+                Text("Auf neues Handy übertragen", style = MaterialTheme.typography.titleMedium)
+                Text("Der Text enthält deine Keys. Schick ihn nur an dich selbst und lösche ihn danach.", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DuoButton("Kopieren", onClick = { save(); clip.setText(AnnotatedString(vm.exportConfig())) }, style = DuoButtonStyle.Surface)
+                    DuoButton("Einfügen", onClick = { if (vm.importConfig(clip.getText()?.text.orEmpty())) onClose() })
+                }
                 Text("Updates und eigene APK", style = MaterialTheme.typography.titleMedium)
                 field("GitHub-Repo (name/repo)", repo) { repo = it }
                 field("GitHub-Token (nur für eigenen Build)", token, true) { token = it }
