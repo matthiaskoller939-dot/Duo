@@ -124,10 +124,12 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             var cA = false
             var gA = false
             var agreed = false
+            var current = Author.Claude
             try {
                 loop@ for (round in 1..max) {
                     _ui.update { it.copy(round = round) }
                     for (who in listOf(Author.Claude, Author.Gemini)) {
+                        current = who
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
                         val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(task, log, mode))
@@ -143,7 +145,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(running = false, msgs = it.msgs.filterNot { m -> m.thinking }, error = "Fehler: ${e.message}") }
+                _ui.update { it.copy(running = false, msgs = it.msgs.filterNot { m -> m.thinking }, error = friendly(current, e)) }
             }
         }
     }
@@ -176,6 +178,26 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 .setIntent(intent)
                 .build()
             ShortcutManagerCompat.requestPinShortcut(app, sc, null)
+        }
+    }
+
+    private fun friendly(who: Author, e: Exception): String {
+        val name = if (who == Author.Claude) "Claude" else "Gemini"
+        val m = e.message.orEmpty()
+        return when {
+            e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException ->
+                "Keine Verbindung zum Internet oder $name antwortet nicht. Bitte Netz prüfen und nochmal versuchen."
+            m.startsWith("HTTP 401") || m.startsWith("HTTP 403") ->
+                "$name-Key ungültig. Bitte in den Einstellungen neu eintragen, ohne Leerzeichen, und auf Speichern tippen."
+            m.startsWith("HTTP 402") || m.contains("credit", true) || m.contains("billing", true) ->
+                "$name-Guthaben ist leer. Bitte beim Anbieter aufladen, danach nochmal versuchen."
+            m.startsWith("HTTP 404") ->
+                "$name-Modell nicht gefunden. Bitte den Modellnamen in den Einstellungen prüfen."
+            m.startsWith("HTTP 429") ->
+                "$name ist gerade überlastet oder das Limit ist erreicht. Bitte ein paar Minuten warten."
+            m.startsWith("HTTP 5") || m.startsWith("HTTP 529") ->
+                "$name hat gerade ein Problem. Bitte später nochmal versuchen."
+            else -> "Fehler bei $name: ${m.take(160)}"
         }
     }
 

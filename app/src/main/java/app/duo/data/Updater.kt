@@ -48,7 +48,15 @@ object Updater {
                 c.setRequestProperty("Authorization", "Bearer $token")
                 c.setRequestProperty("User-Agent", "Duo-App")
                 c.outputStream.use { it.write("""{"ref":"main"}""".toByteArray()) }
-                check(c.responseCode == 204) { "GitHub antwortete ${c.responseCode}" }
+                val code = c.responseCode
+                check(code == 204) {
+                    when (code) {
+                        401 -> "GitHub-Token ungültig oder leer. Bitte neuen Token in den Einstellungen eintragen."
+                        403 -> "Dem GitHub-Token fehlt das Recht 'Actions: Read and write' für dieses Repo."
+                        404 -> "Repo oder Build-Workflow nicht gefunden. Repo-Name und Token-Zugriff prüfen."
+                        else -> "GitHub antwortete mit Fehler $code."
+                    }
+                }
             } finally { c.disconnect() }
         }
     }

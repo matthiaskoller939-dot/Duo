@@ -264,6 +264,7 @@ fun ChatBubble(
                         Modifier.shadow(14.dp, shape, ambientColor = color, spotColor = color) else Modifier
                 )
                 .then(if (objection) Modifier.border(1.5.dp, extras.danger, shape) else Modifier)
+                .background(MaterialTheme.colorScheme.background, shape)
                 .background(
                     if (objection) extras.danger.copy(alpha = 0.18f) else color.copy(alpha = 0.16f),
                     shape,
