@@ -18,6 +18,7 @@ class Prefs(ctx: Context) {
     var githubToken: String get() = get("gt", ""); set(v) = put("gt", v)
     var voiceOut: Boolean get() = sp.getBoolean("voice", true); set(v) = sp.edit().putBoolean("voice", v).apply()
     var voiceLoop: Boolean get() = sp.getBoolean("voiceloop", false); set(v) = sp.edit().putBoolean("voiceloop", v).apply()
+    var autoMerge: Boolean get() = sp.getBoolean("automerge", false); set(v) = sp.edit().putBoolean("automerge", v).apply()
     var iconSpec: String get() = get("icon", ""); set(v) = put("icon", v)
     val hasKeys get() = claudeKey.isNotBlank() && geminiKey.isNotBlank()
 }

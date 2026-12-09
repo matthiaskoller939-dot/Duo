@@ -7,6 +7,38 @@ plugins {
 val buildNumber = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
 val repo = (project.findProperty("githubRepo") as String?) ?: ""
 
+// Packt den eigenen Quellcode beim Bauen als Asset in die App, damit Claude und Gemini ihn kennen.
+abstract class BundleSourceTask : DefaultTask() {
+    @get:Internal abstract val rootDirProp: DirectoryProperty
+    @get:OutputDirectory abstract val outDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val root = rootDirProp.get().asFile
+        val exts = setOf("kt", "kts", "xml", "yml", "properties", "md")
+        val files = root.walkTopDown()
+            .filter { f ->
+                val rel = f.relativeTo(root).invariantSeparatorsPath
+                f.isFile && f.extension in exts && !rel.contains("/build/") && !rel.startsWith("build/") && !rel.contains("/.gradle/") &&
+                    (rel.startsWith("app/src/") || rel.endsWith(".kts") || rel == "gradle.properties" || rel == "README.md" || rel.startsWith(".github/workflows/"))
+            }
+            .sortedBy { it.relativeTo(root).invariantSeparatorsPath }
+        val out = outDir.get().asFile.apply { mkdirs() }.resolve("duo-source.txt")
+        out.writeText(files.joinToString("\n\n") { "===== ${it.relativeTo(root).invariantSeparatorsPath} =====\n" + it.readText() })
+    }
+}
+
+val bundleSource = tasks.register<BundleSourceTask>("bundleSource") {
+    rootDirProp.set(rootProject.layout.projectDirectory)
+    outputs.upToDateWhen { false }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(bundleSource, BundleSourceTask::outDir)
+    }
+}
+
 android {
     namespace = "app.duo"
     compileSdk = 35

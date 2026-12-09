@@ -149,6 +149,19 @@ fun DuoApp(vm: DuoViewModel) {
             } else {
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(s.msgs, key = { it.id }) { m -> ChatBubble(m.author, m.text, thinking = m.thinking, objection = m.objection) }
+                    if (s.pending.isNotEmpty()) item {
+                        DuoCard(glow = extras.claude, modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Vorschlag der beiden", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                s.pending.forEach { Text("• " + it.path.substringAfterLast('/'), color = extras.textMuted, style = MaterialTheme.typography.bodyMedium) }
+                                if (s.publishing) Text("Sende an GitHub …", color = extras.textMuted)
+                                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DuoButton("An GitHub senden", onClick = vm::publishPending, modifier = Modifier.weight(1f))
+                                    DuoButton("Verwerfen", onClick = vm::discardPending, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                     if (s.agreed) item {
                         DuoCard(glow = extras.agree, modifier = Modifier.fillMaxWidth()) {
                             Text("Beide sind sich einig!", style = MaterialTheme.typography.titleMedium, color = extras.agree)
@@ -181,7 +194,10 @@ fun DuoApp(vm: DuoViewModel) {
                 DuoButton("🎤 Sprechen", onClick = { listen() }, modifier = Modifier.weight(1f))
                 DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task, keepChat = vm.prefs.voiceLoop) }, modifier = Modifier.weight(1f))
             }
-            DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+                DuoButton("App weiterentwickeln", onClick = { vm.clearMessages(); vm.startDev(task) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+            }
         }
     }
 
@@ -207,6 +223,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var show by mutableStateOf(false)
     var voice by mutableStateOf(p.voiceOut)
     var loop by mutableStateOf(p.voiceLoop)
+    var auto by mutableStateOf(p.autoMerge)
     val clip = LocalClipboardManager.current
 
     @Composable
@@ -217,7 +234,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.voiceOut = voice; p.voiceLoop = loop; p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -248,7 +265,11 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 }
                 Text("Updates und eigene APK", style = MaterialTheme.typography.titleMedium)
                 field("GitHub-Repo (name/repo)", repo) { repo = it }
-                field("GitHub-Token (nur für eigenen Build)", token, true) { token = it }
+                field("GitHub-Token (Build und KI-Vorschläge)", token, true) { token = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("KI-Änderungen sofort live schalten, ohne meine Prüfung", modifier = Modifier.weight(1f))
+                    Switch(checked = auto, onCheckedChange = { auto = it })
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DuoButton("Updates suchen", onClick = { save(); vm.checkUpdate(manual = true); onClose() }, style = DuoButtonStyle.Surface)
                     DuoButton("Eigene APK bauen", onClick = { save(); vm.buildOwnApk(); onClose() })

@@ -14,7 +14,10 @@ import app.duo.data.Ai
 import app.duo.data.ClaudeAi
 import app.duo.data.GeminiAi
 import app.duo.data.IconSpec
+import app.duo.data.FileChange
 import app.duo.data.Prefs
+import app.duo.data.Publisher
+import app.duo.data.SourceBundle
 import app.duo.data.UpdateInfo
 import app.duo.data.Updater
 import app.duo.ui.components.Author
@@ -28,7 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-enum class Mode { Project, Icon }
+enum class Mode { Project, Icon, Dev }
 
 data class Msg(val id: Long, val author: Author, val text: String, val thinking: Boolean = false, val objection: Boolean = false)
 
@@ -47,6 +50,8 @@ data class UiState(
     val update: UpdateInfo? = null,
     val updateProgress: Float? = null,
     val wantListen: Boolean = false,
+    val pending: List<FileChange> = emptyList(),
+    val publishing: Boolean = false,
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -61,6 +66,8 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private var job: Job? = null
     private var nextId = 0L
     private var started = false
+    private var lastTask = ""
+    private val source: String by lazy { SourceBundle.load(app) }
 
     private fun loadIcon(): ImageBitmap? =
         prefs.iconSpec.takeIf { it.isNotBlank() }?.let { runCatching { IconSpec.render(it, 256).asImageBitmap() }.getOrNull() }
@@ -167,6 +174,11 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(error = "Bitte zuerst beide API-Keys in den Einstellungen eintragen.") }
                 return@launch
             }
+            if (mode == Mode.Dev && source.isBlank()) {
+                _ui.update { it.copy(error = "Der eigene Quellcode ist in dieser Version nicht eingebaut. Bitte auf die neueste Version aktualisieren.") }
+                return@launch
+            }
+            lastTask = task
             tts.stop()
             val claude: Ai = ClaudeAi(prefs.claudeKey.trim(), prefs.claudeModel.trim())
             val gemini: Ai = GeminiAi(prefs.geminiKey.trim(), prefs.geminiModel.trim())
@@ -178,7 +190,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 it.copy(
                     msgs = if (keepChat) it.msgs + Msg(nextId++, Author.User, task) else emptyList(),
                     round = 1, maxRounds = max, running = true, agreed = false, mode = mode,
-                    claudeAgree = false, geminiAgree = false, error = null, info = null, wantListen = false,
+                    claudeAgree = false, geminiAgree = false, error = null, info = null, wantListen = false, pending = emptyList(),
                 )
             }
             val log = mutableListOf<Pair<Author, String>>()
@@ -193,7 +205,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         current = who
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
-                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(goal, log, mode))
+                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(goal, log, mode), big = mode == Mode.Dev)
                         val (body, agree) = splitStatus(raw)
                         log += who to body
                         if (agree) { if (who == Author.Claude) cA = true else gA = true } else { cA = false; gA = false }
@@ -233,8 +245,46 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 info = "Icon fertig und gespeichert. Android fragt dich, ob es auf den Startbildschirm soll."
             } else err = "Kein gültiger Icon-Entwurf erhalten. Nochmal versuchen?"
         }
-        _ui.update { it.copy(running = false, agreed = agreed, info = info, error = err) }
+        var pending = emptyList<FileChange>()
+        if (mode == Mode.Dev) {
+            if (agreed) {
+                pending = log.asReversed().firstNotNullOfOrNull { (_, t) -> SourceBundle.parse(t).takeIf { it.isNotEmpty() } }.orEmpty()
+                if (pending.isNotEmpty()) info = "Einig! Änderungen an ${pending.size} Datei(en) liegen bereit. Unten kannst du sie an GitHub schicken."
+                else err = "Beide sind einig, aber es gibt keinen gültigen Änderungsvorschlag. Nochmal versuchen?"
+            } else info = "Keine Einigung. Es wird nichts verändert."
+        }
+        _ui.update { it.copy(running = false, agreed = agreed, info = info, error = err, pending = pending) }
     }
+
+    fun discardPending() = _ui.update { it.copy(pending = emptyList(), info = "Vorschlag verworfen.") }
+
+    /** Schickt den gemeinsamen Vorschlag als Pull Request an GitHub (bei Auto-Modus gleich live). */
+    fun publishPending() {
+        val ch = _ui.value.pending
+        if (ch.isEmpty() || _ui.value.publishing) return
+        viewModelScope.launch {
+            _ui.update { it.copy(publishing = true, error = null, info = null) }
+            val talk = _ui.value.msgs.filterNot { it.thinking }.takeLast(4).joinToString("\n\n") { "**${it.author.name}:** ${it.text}" }
+            val res = Publisher.publish(
+                prefs.repo, prefs.githubToken.trim(), ch,
+                "Duo-KIs: " + lastTask.take(60), "Von Claude und Gemini gemeinsam vorgeschlagen.\n\n$talk", prefs.autoMerge,
+            )
+            res.onSuccess { r ->
+                _ui.update {
+                    it.copy(publishing = false, pending = emptyList(), info = if (r.merged)
+                        "Änderung ist live geschaltet. GitHub baut jetzt die neue APK, in wenigen Minuten kommt sie als Update."
+                    else "Vorschlag liegt auf GitHub: ${r.url}\nDort prüfen und auf Merge tippen, dann baut GitHub die neue APK.")
+                }
+            }.onFailure { e ->
+                _ui.update { it.copy(publishing = false, error = e.message ?: "Senden fehlgeschlagen.") }
+            }
+        }
+    }
+
+    fun startDev(wish: String) = start(
+        wish.ifBlank { "Findet selbst die wichtigste kleine Verbesserung für die App und setzt sie um." },
+        Mode.Dev,
+    )
 
     /** Legt das KI-Icon als Verknüpfung auf den Startbildschirm. Das Launcher-Icon der App selbst ist fest eingebaut. */
     fun pinIcon() {
@@ -286,7 +336,24 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun setMsg(m: Msg) = _ui.update { s -> s.copy(msgs = s.msgs.map { if (it.id == m.id) m else it }) }
 
+    private fun devSystem(who: Author): String {
+        val role = if (who == Author.Claude)
+            "Du bist Claude, der Entwickler im Zweierteam 'Duo'. Du schreibst den Änderungsvorschlag."
+        else
+            "Du bist Gemini, der kritische Prüfer im Zweierteam 'Duo'. Du suchst Compile-Fehler (fehlende Imports, falsche Typen, Syntax), Logikfehler und Risiken und lieferst bei Bedarf den korrigierten, kompletten Änderungssatz."
+        return role + " Ihr entwickelt die Android-App Duo weiter, also euch selbst (Kotlin, Jetpack Compose, keine neuen Bibliotheken). " +
+            "Unten steht der vollständige aktuelle Quellcode der App. Antwortet auf Deutsch, Text außerhalb der Dateiblöcke maximal 120 Wörter.\n\n" +
+            "REGELN\n- Kleine, sichere Änderungen, die garantiert kompilieren. Lieber eine gute Verbesserung als viele riskante.\n" +
+            "- Erlaubt sind nur Dateien unter app/src/ und README.md. Workflow, Schlüssel und Build-Skripte sind tabu.\n" +
+            "- Neue Dateien und kleine Dateien (unter ca. 80 Zeilen): ganzen neuen Inhalt liefern. Große Dateien: Such-/Ersetze-Blöcke, der SUCHE-Text muss zeichengenau aus dem Quellcode kopiert sein und genau einmal vorkommen.\n" +
+            "- Format, genau so:\n=== DATEI: app/src/main/java/app/duo/Beispiel.kt ===\n(ganzer Inhalt)\n=== ENDE ===\n" +
+            "oder\n=== DATEI: pfad ===\n<<<<<<< SUCHE\nalter Text\n=======\nneuer Text\n>>>>>>> ERSETZE\n=== ENDE ===\n" +
+            "- Ändert ihr etwas, gebt den kompletten aktuellen Änderungssatz an (alle Dateien). Stimmt ihr dem letzten Stand voll zu, schreibt KEINE Dateiblöcke.\n" +
+            "- Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (voll einverstanden) oder 'STATUS: OFFEN'.\n\nQUELLCODE\n" + source
+    }
+
     private fun systemFor(who: Author, mode: Mode): String {
+        if (mode == Mode.Dev) return devSystem(who)
         val role = if (who == Author.Claude)
             "Du bist Claude, der Planer im Zweierteam 'Duo'. Du entwirfst und verbesserst Vorschläge."
         else
@@ -310,5 +377,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun display(body: String, mode: Mode) =
-        if (mode == Mode.Icon) body.replace(Regex("```[\\s\\S]*?```"), "🎨 (Icon-Entwurf aktualisiert)").trim() else body
+        when (mode) {
+            Mode.Icon -> body.replace(Regex("```[\\s\\S]*?```"), "🎨 (Icon-Entwurf aktualisiert)").trim()
+            Mode.Dev -> SourceBundle.summarize(body)
+            else -> body
+        }
 }
