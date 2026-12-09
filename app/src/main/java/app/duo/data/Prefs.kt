@@ -1,0 +1,21 @@
+package app.duo.data
+
+import android.content.Context
+import app.duo.BuildConfig
+
+class Prefs(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("duo", Context.MODE_PRIVATE)
+
+    private fun get(k: String, d: String) = sp.getString(k, d) ?: d
+    private fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
+
+    var claudeKey: String get() = get("ck", ""); set(v) = put("ck", v)
+    var geminiKey: String get() = get("gk", ""); set(v) = put("gk", v)
+    var claudeModel: String get() = get("cm", "claude-sonnet-5-5"); set(v) = put("cm", v)
+    var geminiModel: String get() = get("gm", "gemini-2.5-flash"); set(v) = put("gm", v)
+    var repo: String get() = get("repo", BuildConfig.GITHUB_REPO).ifBlank { BuildConfig.GITHUB_REPO }; set(v) = put("repo", v)
+    var maxRounds: Int get() = sp.getInt("rounds", 5); set(v) = sp.edit().putInt("rounds", v.coerceIn(1, 10)).apply()
+    var githubToken: String get() = get("gt", ""); set(v) = put("gt", v)
+    var iconSpec: String get() = get("icon", ""); set(v) = put("icon", v)
+    val hasKeys get() = claudeKey.isNotBlank() && geminiKey.isNotBlank()
+}

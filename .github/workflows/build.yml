@@ -1,0 +1,25 @@
+name: APK bauen und veröffentlichen
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: APK bauen
+        run: ./gradlew assembleRelease -PversionCode=${{ github.run_number }} -PgithubRepo=${{ github.repository }}
+      - name: Release mit APK veröffentlichen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Duo.apk
+          gh release create "v${{ github.run_number }}" Duo.apk --title "Duo v${{ github.run_number }}" --notes "Automatischer Build. Einfach die APK installieren, oder in der App auf Update tippen."
