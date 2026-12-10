@@ -341,7 +341,7 @@ fun DuoApp(vm: DuoViewModel) {
                             ActionChip("📱 App", onClick = { vm.clearMessages(); vm.startApp(task); task = "" })
                             ActionChip("🎓 Üben", onClick = { showMauern = true })
                             Box {
-                                ActionChip("＋ Mehr", onClick = { moreOpen = true })
+                                ActionChip("＋", onClick = { moreOpen = true })
                                 androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                                     androidx.compose.material3.DropdownMenuItem(text = { Text("🗂 Meine Apps") }, onClick = { moreOpen = false; showApps = true })
                                     androidx.compose.material3.DropdownMenuItem(text = { Text("🖼 Foto aus Galerie") }, onClick = { moreOpen = false; gallery.launch("image/*") })

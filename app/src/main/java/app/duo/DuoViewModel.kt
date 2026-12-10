@@ -264,6 +264,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     fun closePreview() = _ui.update { it.copy(preview = null, apkStatus = null, apkUrl = null, apkFile = null) }
 
     private var apkJob: Job? = null
+    private var dropNote: String? = null
 
     /** Baut aus der Vorschau-App eine echte APK (über GitHub) und lädt sie zum Teilen herunter. */
     fun buildApk() {
@@ -383,9 +384,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 val m = e.message.orEmpty()
                 val transient = e is java.net.SocketTimeoutException || e is java.net.ConnectException || m.startsWith("HTTP 429") || m.startsWith("HTTP 5") || m.startsWith("HTTP 529")
-                if (got || attempt >= 1 || !transient) throw e
+                if (got || attempt >= 3 || !transient) throw e
+                delay(longArrayOf(3000, 8000, 15000)[attempt])
                 attempt++
-                delay(2500)
             }
         }
         val raw = rawOrNull
@@ -449,6 +450,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                     claudeAgree = false, geminiAgree = false, thirdAgree = false, thirdActive = thirdIn, error = null, info = null, wantListen = false, pending = emptyList(),
                 )
             }
+            dropNote = null
             val log = mutableListOf<Pair<Author, String>>()
             val ok = mutableSetOf<Author>()
             var agreed = false
@@ -475,9 +477,10 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            if (who != Author.Judge) throw e
-                            _ui.update { st -> st.copy(msgs = st.msgs.filterNot { it.id == id }, thirdActive = false, thirdAgree = false, info = friendly(Author.Judge, e) + " Die beiden machen allein weiter.") }
-                            team.remove(Author.Judge); ok.remove(Author.Judge)
+                            if (who == Author.Claude || mode == Mode.Dev) throw e
+                            dropNote = friendly(who, e) + " " + nameOf(who) + " ist raus, die anderen machen allein weiter."
+                            _ui.update { st -> st.copy(msgs = st.msgs.filterNot { it.id == id }, thirdActive = if (who == Author.Judge) false else st.thirdActive, thirdAgree = if (who == Author.Judge) false else st.thirdAgree, geminiAgree = if (who == Author.Gemini) false else st.geminiAgree) }
+                            team.remove(who); ok.remove(who)
                             if (ok.containsAll(team)) { agreed = true; break@loop }
                             continue
                         }
@@ -547,7 +550,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 else err = "Beide sind einig, aber es gibt keinen gültigen Änderungsvorschlag. Nochmal versuchen?"
             } else info = "Keine Einigung. Es wird nichts verändert."
         }
-        _ui.update { it.copy(running = false, agreed = agreed, info = info, error = err, pending = pending) }
+        _ui.update { it.copy(running = false, agreed = agreed, info = listOfNotNull(info, dropNote).joinToString("\n").ifBlank { null }, error = err, pending = pending) }
         persist()
     }
 
