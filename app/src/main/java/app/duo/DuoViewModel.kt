@@ -171,6 +171,15 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     fun newProfileId() = "p" + newId()
 
     /** Letzte Antwort der KIs, zum Kopieren. */
+    fun renameChat(title: String) {
+        val t = title.trim().take(40)
+        if (t.isBlank()) return
+        chatTitle = t
+        persist()
+    }
+
+    fun continueDiscussion() = start("Diskutiert weiter: prüft euer bisheriges Ergebnis noch einmal kritisch und verbessert es, wo es geht.")
+
     fun searchChats(q: String) = store.search(q)
 
     fun lastAnswer(): String = _ui.value.msgs.lastOrNull { it.author != Author.User && it.text.isNotBlank() }?.text.orEmpty()
@@ -483,7 +492,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         if (mode == Mode.Dev) return devSystem(who)
         val pr = profile()
         val role = if (who == Author.Claude) pr.claudeRole else pr.geminiRole
-        return role + " Antworte auf Deutsch, locker und kurz (maximal 120 Wörter" + (if (mode == Mode.Icon) ", das JSON zählt nicht mit" else "") + "). " +
+        return role + " Antworte auf Deutsch, locker und kurz (maximal ${intArrayOf(60, 120, 300)[prefs.length]} Wörter" + (if (mode == Mode.Icon) ", das JSON zählt nicht mit" else "") + "). " +
             "Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (du bist mit dem aktuellen Stand voll einverstanden) oder 'STATUS: OFFEN' (es gibt noch etwas zu verbessern)."
     }
 

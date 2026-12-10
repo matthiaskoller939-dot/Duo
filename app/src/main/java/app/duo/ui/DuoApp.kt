@@ -14,6 +14,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import app.duo.Mode
+import app.duo.ui.components.Author
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.platform.LocalContext
 import app.duo.data.Profile
@@ -72,12 +75,14 @@ import app.duo.ui.components.DuoButtonStyle
 import app.duo.ui.components.DuoCard
 import app.duo.ui.theme.DuoTheme
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun DuoApp(vm: DuoViewModel) {
     val s by vm.ui.collectAsStateWithLifecycle()
     var task by rememberSaveable { mutableStateOf("") }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChats by rememberSaveable { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     var editProfile by remember { mutableStateOf<Profile?>(null) }
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -136,7 +141,7 @@ fun DuoApp(vm: DuoViewModel) {
             else Box(Modifier.size(40.dp).background(extras.brandBrush, CircleShape))
             Column(Modifier.weight(1f)) {
                 Text("Duo", style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush))
-                Text(s.chatTitle, color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(s.chatTitle + " ✎", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clickable { renaming = true })
             }
             TextButton(onClick = { showChats = true }) { Text("Chats", color = extras.textMuted) }
             TextButton(onClick = { showSettings = true }) { Text("⚙", color = extras.textMuted) }
@@ -195,7 +200,15 @@ fun DuoApp(vm: DuoViewModel) {
                 )
             } else {
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(s.msgs, key = { it.id }) { m -> ChatBubble(m.author, m.text, thinking = m.thinking, objection = m.objection) }
+                    items(s.msgs, key = { it.id }) { m ->
+                        ChatBubble(
+                            m.author, m.text, thinking = m.thinking, objection = m.objection,
+                            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = {
+                                clipboard.setText(AnnotatedString(m.text))
+                                android.widget.Toast.makeText(ctx, "Kopiert", android.widget.Toast.LENGTH_SHORT).show()
+                            }),
+                        )
+                    }
                     if (s.pending.isNotEmpty()) item {
                         DuoCard(glow = extras.claude, modifier = Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,10 +222,11 @@ fun DuoApp(vm: DuoViewModel) {
                             }
                         }
                     }
-                    if (s.agreed || s.judged) item {
-                        DuoCard(glow = extras.agree, modifier = Modifier.fillMaxWidth()) {
+                    if (!s.running && s.mode == Mode.Project && s.msgs.lastOrNull()?.author.let { it == Author.Claude || it == Author.Gemini || it == Author.Judge }) item {
+                        DuoCard(glow = if (s.agreed || s.judged) extras.agree else null, modifier = Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(if (s.agreed) "Beide sind sich einig!" else "Der Schiedsrichter hat entschieden.", style = MaterialTheme.typography.titleMedium, color = extras.agree)
+                                Text(if (s.agreed) "Beide sind sich einig!" else if (s.judged) "Der Schiedsrichter hat entschieden." else "Noch keine Einigung.", style = MaterialTheme.typography.titleMedium, color = if (s.agreed || s.judged) extras.agree else extras.textMuted)
+                                DuoButton("Weiter diskutieren", onClick = vm::continueDiscussion, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     DuoButton("Antwort kopieren", onClick = { clipboard.setText(AnnotatedString(vm.lastAnswer())) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
                                     DuoButton("Chat teilen", onClick = {
@@ -269,6 +283,16 @@ fun DuoApp(vm: DuoViewModel) {
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
     if (showChats) ChatsDialog(vm, onClose = { showChats = false })
+    if (renaming) {
+        var t by remember { mutableStateOf(s.chatTitle) }
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            confirmButton = { TextButton(onClick = { vm.renameChat(t); renaming = false }) { Text("Speichern") } },
+            dismissButton = { TextButton(onClick = { renaming = false }) { Text("Abbrechen") } },
+            title = { Text("Chat umbenennen") },
+            text = { OutlinedTextField(value = t, onValueChange = { t = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+        )
+    }
     editProfile?.let { ProfileDialog(vm, it, onClose = { editProfile = null }) }
 }
 
@@ -293,6 +317,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var loop by mutableStateOf(p.voiceLoop)
     var auto by mutableStateOf(p.autoMerge)
     var jurl by mutableStateOf(p.judgeUrl)
+    var len by mutableStateOf(p.length)
     var jkey by mutableStateOf(p.judgeKey)
     var jmodel by mutableStateOf(p.judgeModel)
     val clip = LocalClipboardManager.current
@@ -305,7 +330,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.judgeUrl = jurl.trim(); p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.length = len; p.judgeUrl = jurl.trim(); p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -331,6 +356,12 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Dauer-Sprachmodus (hört nach jeder Antwort wieder zu)", modifier = Modifier.weight(1f))
                     Switch(checked = loop, onCheckedChange = { loop = it })
+                }
+                Text("Länge der Antworten", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("Kurz", "Normal", "Ausführlich").forEachIndexed { i, label ->
+                        TextButton(onClick = { len = i }) { Text(label, color = if (len == i) DuoTheme.extras.claude else DuoTheme.extras.textMuted) }
+                    }
                 }
                 field("Maximale Runden", rounds) { rounds = it.filter(Char::isDigit) }
                 Text("Auf neues Handy übertragen", style = MaterialTheme.typography.titleMedium)
