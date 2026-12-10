@@ -207,3 +207,39 @@ fun aufgabenPdf(ctx: Context, titel: String, aufgaben: List<Aufgabe>): File {
     doc.close()
     return f
 }
+
+/** Macht aus einem Text (z.B. einer von den KIs erstellten Aufgabenliste) ein druckbares A4-PDF mit Umbruch. */
+fun textPdf(ctx: Context, titel: String, text: String): File {
+    val doc = PdfDocument()
+    val big = Paint().apply { textSize = 20f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+    val p = Paint().apply { textSize = 13f; isAntiAlias = true }
+    val maxW = 595f - 80f
+    val lines = mutableListOf<String>()
+    for (raw in unLatexForPdf(text).lines()) {
+        var line = raw.replace("**", "").replace("`", "").replace(Regex("^#+\\s*"), "").replace("\t", "    ")
+        if (line.isBlank()) { lines += ""; continue }
+        var cur = ""
+        for (w in line.split(" ")) {
+            val t = if (cur.isEmpty()) w else "$cur $w"
+            if (p.measureText(t) > maxW && cur.isNotEmpty()) { lines += cur; cur = w } else cur = t
+        }
+        lines += cur
+    }
+    var i = 0
+    var page = 1
+    do {
+        val pg = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, page).create())
+        val c = pg.canvas
+        var y = 60f
+        if (page == 1) { c.drawText(titel, 40f, y, big); y += 34f }
+        while (i < lines.size && y < 800f) { c.drawText(lines[i], 40f, y, p); y += 19f; i++ }
+        doc.finishPage(pg)
+        page++
+    } while (i < lines.size && page < 30)
+    val f = File(File(ctx.cacheDir, "photos").apply { mkdirs() }, "Aufgaben-Text-${System.currentTimeMillis()}.pdf")
+    f.outputStream().use { doc.writeTo(it) }
+    doc.close()
+    return f
+}
+
+private fun unLatexForPdf(t: String) = app.duo.ui.components.unLatex(t)

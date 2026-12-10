@@ -283,6 +283,14 @@ fun DuoApp(vm: DuoViewModel) {
                                             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.chatText()), null))
                                         }, modifier = Modifier.weight(1f))
                                     }
+                                    DuoButton("Als PDF drucken", onClick = {
+                                        runCatching {
+                                            val f = app.duo.ui.textPdf(ctx, s.chatTitle, vm.lastAnswer())
+                                            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/pdf")
+                                                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PDF drucken / senden"))
+                                        }
+                                    }, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
                                     DuoButton("Weiter diskutieren", onClick = vm::continueDiscussion, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
                                 }
                             }
