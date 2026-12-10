@@ -253,7 +253,19 @@ fun ActionChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 /** Einfaches Markdown: **fett**, `Code`, Aufzählungen und Überschriften. */
-fun richText(text: String, accent: Color): AnnotatedString = buildAnnotatedString {
+fun unLatex(t: String): String {
+    if (!t.contains('$') && !t.contains('\\')) return t
+    var r = t
+    r = Regex("\\\\(?:mathbf|mathrm|text|textbf|boldsymbol)\\{([^{}]*)\\}").replace(r) { it.groupValues[1] }
+    r = Regex("\\\\frac\\{([^{}]*)\\}\\{([^{}]*)\\}").replace(r) { it.groupValues[1] + "/" + it.groupValues[2] }
+    val map = listOf("\\rightarrow" to "→", "\\Rightarrow" to "⇒", "\\leftarrow" to "←", "\\times" to "×", "\\cdot" to "·", "\\div" to "÷",
+        "\\approx" to "≈", "\\neq" to "≠", "\\leq" to "≤", "\\geq" to "≥", "\\pm" to "±", "\\quad" to " ", "\\," to " ", "\\(" to "", "\\)" to "", "\\[" to "", "\\]" to "")
+    for ((a, b) in map) r = r.replace(a, b)
+    return r.replace("$", "")
+}
+
+fun richText(text0: String, accent: Color): AnnotatedString = buildAnnotatedString {
+    val text = unLatex(text0)
     val re = Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`")
     text.lines().forEachIndexed { li, raw ->
         if (li > 0) append("\n")

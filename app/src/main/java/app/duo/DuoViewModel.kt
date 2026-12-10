@@ -363,7 +363,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             val max = prefs.maxRounds
             val thirdIn = mode == Mode.Project && prefs.hasJudge && prefs.thirdMode == 1
             val third: Ai = OpenAiCompatAi(prefs.judgeUrl.trim(), prefs.judgeKey.trim(), prefs.judgeModel.trim())
-            val team = listOf(Author.Claude, Author.Gemini) + if (thirdIn) listOf(Author.Judge) else emptyList()
+            val team = mutableListOf(Author.Claude, Author.Gemini).also { if (thirdIn) it.add(Author.Judge) }
             val carry = if (mode == Mode.Project) _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }.takeLast(6)
                 .joinToString("\n") { "[${nameOf(it.author)}] ${it.text}" } else ""
             val goal = if (carry.isNotBlank()) "Frühere Unterhaltung:\n$carry\n\nNeue Nachricht des Nutzers: $task" else task
@@ -382,11 +382,20 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 loop@ for (round in 1..max) {
                     _ui.update { it.copy(round = round) }
-                    for (who in team) {
+                    for (who in team.toList()) {
                         current = who
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
-                        val raw = streamAsk(when (who) { Author.Claude -> claude; Author.Gemini -> gemini; else -> third }, who, id, systemFor(who, mode), userPrompt(goal, log, mode), mode, mode == Mode.Dev, img, log.isNotEmpty())
+                        val raw = try {
+                            streamAsk(when (who) { Author.Claude -> claude; Author.Gemini -> gemini; else -> third }, who, id, systemFor(who, mode), userPrompt(goal, log, mode), mode, mode == Mode.Dev, img, log.isNotEmpty())
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (who != Author.Judge) throw e
+                            _ui.update { st -> st.copy(msgs = st.msgs.filterNot { it.id == id }, thirdActive = false, thirdAgree = false, info = friendly(Author.Judge, e) + " Die beiden machen allein weiter.") }
+                            team.remove(Author.Judge); ok.remove(Author.Judge)
+                            continue
+                        }
                         val (body, agree) = splitStatus(raw)
                         log += who to body
                         if (agree) ok += who else ok.clear()
@@ -519,7 +528,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun thirdSystem(): String =
         "Du bist ${prefs.judgeName}, die dritte, unabhängige Stimme im Team 'Duo' neben Claude und Gemini. " +
             "Bring eine eigene Perspektive ein und nicke nicht nur ab: nenne Lücken, übersehene Risiken oder bessere Alternativen und schlage einen Kompromiss vor. " +
-            "Fasse zusammen, sobald die Richtung klar ist. Antworte auf Deutsch, locker und kurz (maximal ${intArrayOf(60, 120, 300)[prefs.length]} Wörter). " +
+            "Fasse zusammen, sobald die Richtung klar ist. Schreibe nie LaTeX oder $-Formeln. Antworte auf Deutsch, locker und kurz (maximal ${intArrayOf(60, 120, 300)[prefs.length]} Wörter). " +
             "Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (du bist mit dem aktuellen Stand voll einverstanden) oder 'STATUS: OFFEN' (es gibt noch etwas zu verbessern)."
 
     private val judgeSystem = "Du bist der unabhängige Schiedsrichter im Dreierteam 'Duo'. Claude und Gemini haben sich nicht geeinigt. " +
@@ -547,7 +556,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         if (who == Author.Judge) return thirdSystem()
         val pr = profile()
         val role = if (who == Author.Claude) pr.claudeRole else pr.geminiRole
-        return role + (if (mode == Mode.Project && prefs.hasJudge && prefs.thirdMode == 1) " Es diskutiert noch eine dritte KI (${prefs.judgeName}) mit, ihr seid zu dritt." else "") + " Antworte auf Deutsch, locker und kurz (maximal ${intArrayOf(60, 120, 300)[prefs.length]} Wörter" + (if (mode == Mode.Icon) ", das JSON zählt nicht mit" else "") + "). " +
+        return role + (if (mode == Mode.Project && prefs.hasJudge && prefs.thirdMode == 1) " Es diskutiert noch eine dritte KI (${prefs.judgeName}) mit, ihr seid zu dritt." else "") + " Schreibe nie LaTeX oder $-Formeln, nur normale Zeichen (×, ÷, →). Antworte auf Deutsch, locker und kurz (maximal ${intArrayOf(60, 120, 300)[prefs.length]} Wörter" + (if (mode == Mode.Icon) ", das JSON zählt nicht mit" else "") + "). " +
             "Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (du bist mit dem aktuellen Stand voll einverstanden) oder 'STATUS: OFFEN' (es gibt noch etwas zu verbessern)."
     }
 

@@ -98,6 +98,7 @@ fun DuoApp(vm: DuoViewModel) {
     var task by rememberSaveable { mutableStateOf("") }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChats by rememberSaveable { mutableStateOf(false) }
+    var showMauern by rememberSaveable { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var editProfile by remember { mutableStateOf<Profile?>(null) }
     val ctx = LocalContext.current
@@ -138,7 +139,11 @@ fun DuoApp(vm: DuoViewModel) {
     LaunchedEffect(Unit) { vm.onAppStart() }
     LaunchedEffect(s.wantListen) { if (s.wantListen) { vm.consumeListen(); listen() } }
     LaunchedEffect(s.msgs.size, s.msgs.lastOrNull()?.text?.length) {
-        if (s.msgs.isNotEmpty()) listState.scrollToItem(s.msgs.lastIndex)
+        if (s.msgs.isNotEmpty()) {
+            listState.scrollToItem(s.msgs.lastIndex)
+            // ans Ende der letzten (ggf. sehr langen) Blase springen
+            listState.scrollToItem(s.msgs.lastIndex, 1_000_000)
+        }
     }
     LaunchedEffect(s.agreed) { if (s.agreed) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
 
@@ -325,6 +330,7 @@ fun DuoApp(vm: DuoViewModel) {
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             ActionChip("🖼 Foto", onClick = { gallery.launch("image/*") })
                             ActionChip("📷", onClick = { takePhoto() })
+                            ActionChip("🧱 Aufgaben", onClick = { showMauern = true })
                             ActionChip("🎨 Icon", onClick = { vm.clearMessages(); vm.startIcon() })
                             ActionChip("🛠 Entwickeln", onClick = { vm.clearMessages(); vm.startDev(task); task = "" })
                         }
@@ -343,6 +349,7 @@ fun DuoApp(vm: DuoViewModel) {
     }
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
+    if (showMauern) RechenmauernDialog(onClose = { showMauern = false })
     if (showChats) ChatsDialog(vm, onClose = { showChats = false })
     if (renaming) {
         var t by remember { mutableStateOf(s.chatTitle) }
@@ -416,6 +423,10 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                     }
                 }
                 field("Schiedsrichter API-Key", jkey, true) { jkey = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionChip("Preset Groq", onClick = { jurl = "https://api.groq.com/openai/v1/chat/completions"; jmodel = "qwen/qwen3.6-27b"; jname = "Groq" })
+                    ActionChip("Preset Mistral", onClick = { jurl = "https://api.mistral.ai/v1/chat/completions"; jmodel = "mistral-small-latest"; jname = "Mistral" })
+                }
                 field("Schiedsrichter Modell", jmodel) { jmodel = it }
                 field("Schiedsrichter Adresse", jurl) { jurl = it }
                 TextButton(onClick = { show = !show }) { Text(if (show) "Keys verbergen" else "Keys anzeigen") }
