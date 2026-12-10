@@ -26,6 +26,7 @@ class Prefs(ctx: Context) {
     var githubToken: String get() = clean(get("gt", "")); set(v) = put("gt", v)
     var voiceOut: Boolean get() = sp.getBoolean("voice", true); set(v) = sp.edit().putBoolean("voice", v).apply()
     var voiceLoop: Boolean get() = sp.getBoolean("voiceloop", false); set(v) = sp.edit().putBoolean("voiceloop", v).apply()
+    var webSearch: Boolean get() = sp.getBoolean("websearch", false); set(v) = sp.edit().putBoolean("websearch", v).apply()
     var autoMerge: Boolean get() = sp.getBoolean("automerge", false); set(v) = sp.edit().putBoolean("automerge", v).apply()
     var profilesJson: String get() = get("profiles", "[]"); set(v) = put("profiles", v)
     var lastChat: String get() = get("lastchat", ""); set(v) = put("lastchat", v)

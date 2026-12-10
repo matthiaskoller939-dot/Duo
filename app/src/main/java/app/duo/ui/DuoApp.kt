@@ -99,6 +99,8 @@ fun DuoApp(vm: DuoViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showMauern by rememberSaveable { mutableStateOf(false) }
+    var showApps by rememberSaveable { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var editProfile by remember { mutableStateOf<Profile?>(null) }
     val ctx = LocalContext.current
@@ -336,11 +338,18 @@ fun DuoApp(vm: DuoViewModel) {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ActionChip("🖼 Foto", onClick = { gallery.launch("image/*") })
-                            ActionChip("📷", onClick = { takePhoto() })
+                            ActionChip("📱 App", onClick = { vm.clearMessages(); vm.startApp(task); task = "" })
                             ActionChip("🎓 Üben", onClick = { showMauern = true })
-                            ActionChip("🎨 Icon", onClick = { vm.clearMessages(); vm.startIcon() })
-                            ActionChip("🛠 Entwickeln", onClick = { vm.clearMessages(); vm.startDev(task); task = "" })
+                            Box {
+                                ActionChip("＋ Mehr", onClick = { moreOpen = true })
+                                androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("🗂 Meine Apps") }, onClick = { moreOpen = false; showApps = true })
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("🖼 Foto aus Galerie") }, onClick = { moreOpen = false; gallery.launch("image/*") })
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("📷 Foto aufnehmen") }, onClick = { moreOpen = false; takePhoto() })
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("🎨 App-Icon gestalten") }, onClick = { moreOpen = false; vm.clearMessages(); vm.startIcon() })
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("🛠 Duo weiterentwickeln") }, onClick = { moreOpen = false; vm.clearMessages(); vm.startDev(task); task = "" })
+                                }
+                            }
                         }
                         GlassIconButton("🎤", onClick = { listen() })
                         Box(
@@ -358,6 +367,8 @@ fun DuoApp(vm: DuoViewModel) {
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
     if (showMauern) UebungDialog(onClose = { showMauern = false })
+    if (showApps) AppsDialog(vm, onClose = { showApps = false })
+    s.preview?.let { AppPreviewDialog(vm, it) }
     if (showChats) ChatsDialog(vm, onClose = { showChats = false })
     if (renaming) {
         var t by remember { mutableStateOf(s.chatTitle) }
@@ -392,6 +403,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var voice by mutableStateOf(p.voiceOut)
     var loop by mutableStateOf(p.voiceLoop)
     var auto by mutableStateOf(p.autoMerge)
+    var search by mutableStateOf(p.webSearch)
     var jurl by mutableStateOf(p.judgeUrl)
     var jname by mutableStateOf(p.judgeName)
     var tmode by mutableStateOf(p.thirdMode)
@@ -408,7 +420,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.length = len; p.judgeUrl = jurl.trim(); p.judgeName = jname.trim(); p.thirdMode = tmode; app.duo.ui.components.thirdName = p.judgeName; p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.webSearch = search; p.length = len; p.judgeUrl = jurl.trim(); p.judgeName = jname.trim(); p.thirdMode = tmode; app.duo.ui.components.thirdName = p.judgeName; p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -445,6 +457,10 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Dauer-Sprachmodus (hört nach jeder Antwort wieder zu)", modifier = Modifier.weight(1f))
                     Switch(checked = loop, onCheckedChange = { loop = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Web-Suche für Claude und Gemini (nur im normalen Chat, kann zusätzlich kosten)", modifier = Modifier.weight(1f))
+                    Switch(checked = search, onCheckedChange = { search = it })
                 }
                 Text("Aussehen", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -1,5 +1,8 @@
 package app.duo
 
+import app.duo.data.AppStore
+import app.duo.data.AppMeta
+import app.duo.data.AppPreview
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -41,7 +44,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-enum class Mode { Project, Icon, Dev }
+enum class Mode { Project, Icon, Dev, App }
 
 data class Msg(val id: Long, val author: Author, val text: String, val thinking: Boolean = false, val objection: Boolean = false)
 
@@ -73,6 +76,8 @@ data class UiState(
     val imageThumb: ImageBitmap? = null,
     val judged: Boolean = false,
     val theme: Int = 1,
+    val apps: List<AppMeta> = emptyList(),
+    val preview: AppPreview? = null,
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -89,6 +94,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private var started = false
     private var lastTask = ""
     private val store = ChatStore(app)
+    private val appStore = AppStore(app)
+    private var appBase: String? = null
+    private var appId: String? = null
     private var chatId = newId()
     private var chatTitle = "Neuer Chat"
     private var chatPinned = false
@@ -240,6 +248,28 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun startApp(task: String) {
+        if (task.isBlank()) { showError("Beschreibe zuerst, welche App gebaut werden soll."); return }
+        start(task, Mode.App)
+    }
+
+    fun refreshApps() = _ui.update { it.copy(apps = appStore.list()) }
+
+    fun openApp(id: String) { appStore.load(id)?.let { p -> appId = id; appBase = p.html; _ui.update { it.copy(preview = p) } } }
+
+    fun closePreview() = _ui.update { it.copy(preview = null) }
+
+    /** Die geöffnete App wird die Basis für den nächsten Änderungswunsch. */
+    fun improveApp() {
+        val p = _ui.value.preview ?: return
+        appId = p.id; appBase = p.html
+        _ui.update { it.copy(preview = null, info = "Beschreibe jetzt, was an der App geändert werden soll, und tippe auf 📱 App.", error = null) }
+    }
+
+    fun newAppFresh() { appId = null; appBase = null; _ui.update { it.copy(info = "Die nächste App wird ganz neu gebaut.") } }
+
+    fun deleteApp(id: String) { appStore.delete(id); if (appId == id) { appId = null; appBase = null }; refreshApps() }
+
     fun clearMessages() = _ui.update { it.copy(error = null, info = null) }
 
     fun consumeListen() = _ui.update { it.copy(wantListen = false) }
@@ -373,17 +403,19 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             lastTask = task
-            if (chatTitle == "Neuer Chat") chatTitle = when (mode) { Mode.Icon -> "🎨 App-Icon"; Mode.Dev -> "🛠 Weiterentwicklung"; else -> task.trim().replace("\n", " ").take(32) }
+            if (chatTitle == "Neuer Chat") chatTitle = when (mode) { Mode.Icon -> "🎨 App-Icon"; Mode.Dev -> "🛠 Weiterentwicklung"; Mode.App -> "📱 " + task.trim().replace("\n", " ").take(28); else -> task.trim().replace("\n", " ").take(32) }
             tts.stop()
-            val claude: Ai = ClaudeAi(prefs.claudeKey.trim(), prefs.claudeModel.trim())
-            val gemini: Ai = GeminiAi(prefs.geminiKey.trim(), prefs.geminiModel.trim())
+            val ws = prefs.webSearch && mode == Mode.Project
+            val claude: Ai = ClaudeAi(prefs.claudeKey.trim(), prefs.claudeModel.trim(), ws)
+            val gemini: Ai = GeminiAi(prefs.geminiKey.trim(), prefs.geminiModel.trim(), ws)
             val max = prefs.maxRounds
             val thirdIn = mode == Mode.Project && prefs.hasJudge && prefs.thirdMode == 1
             val third: Ai = OpenAiCompatAi(prefs.judgeUrl.trim(), prefs.judgeKey.trim(), prefs.judgeModel.trim())
             val team = mutableListOf(Author.Claude, Author.Gemini).also { if (thirdIn) it.add(Author.Judge) }
             val carry = if (mode == Mode.Project) _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }.takeLast(6)
                 .joinToString("\n") { "[${nameOf(it.author)}] ${it.text}" } else ""
-            val goal = if (carry.isNotBlank()) "Frühere Unterhaltung:\n$carry\n\nNeue Nachricht des Nutzers: $task" else task
+            val base = if (mode == Mode.App) appBase else null
+            val goal = if (base != null) "$task\n\nBESTEHENDE APP (ändere sie nach dem Wunsch, liefere die komplette neue Datei):\n```html\n$base\n```" else if (carry.isNotBlank()) "Frühere Unterhaltung:\n$carry\n\nNeue Nachricht des Nutzers: $task" else task
             _ui.update {
                 it.copy(
                     msgs = it.msgs + Msg(nextId++, Author.User, (if (img != null) "📷 " else "") + task),
@@ -404,7 +436,17 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
                         val raw = try {
-                            streamAsk(when (who) { Author.Claude -> claude; Author.Gemini -> gemini; else -> third }, who, id, systemFor(who, mode), userPrompt(goal, log, mode), mode, mode == Mode.Dev, img, log.isNotEmpty())
+                            val ai = when (who) { Author.Claude -> claude; Author.Gemini -> gemini; else -> third }
+                            try {
+                                streamAsk(ai, who, id, systemFor(who, mode), userPrompt(goal, log, mode), mode, mode == Mode.Dev || mode == Mode.App, img, log.isNotEmpty())
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // Dritt-KI ohne Bild-Unterstützung (z.B. reines Text-Modell): ohne Foto nochmal versuchen
+                                if (who == Author.Judge && img != null && e.message.orEmpty().startsWith("HTTP 400"))
+                                    streamAsk(ai, who, id, systemFor(who, mode) + " Der Nutzer hat ein Foto angehängt, das du nicht sehen kannst. Verlasse dich auf die Beschreibung von Claude und Gemini.", userPrompt(goal, log, mode), mode, false, null, log.isNotEmpty())
+                                else throw e
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -460,6 +502,17 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 pinIcon()
                 info = "Icon fertig und gespeichert. Android fragt dich, ob es auf den Startbildschirm soll."
             } else err = "Kein gültiger Icon-Entwurf erhalten. Nochmal versuchen?"
+        }
+        if (mode == Mode.App) {
+            val html = log.asReversed().firstNotNullOfOrNull { (_, t) -> AppStore.extractHtml(t) }
+            if (html != null) {
+                val id = appId ?: ("a" + System.currentTimeMillis()).also { appId = it }
+                val name = AppStore.titleOf(html)
+                appStore.save(id, name, html)
+                appBase = html
+                _ui.update { it.copy(preview = AppPreview(id, name, html), apps = appStore.list()) }
+                info = "App fertig und in 'Meine Apps' gespeichert. Die Vorschau ist offen."
+            } else err = "Es kam keine vollständige App an. Nochmal versuchen, am besten mit einem etwas kürzeren Wunsch."
         }
         var pending = emptyList<FileChange>()
         if (mode == Mode.Dev) {
@@ -569,8 +622,21 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             "- Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (voll einverstanden) oder 'STATUS: OFFEN'.\n\nQUELLCODE\n" + source
     }
 
+    private fun appSystem(who: Author): String {
+        val rules = "REGELN FÜR DIE APP\n- Genau EINE vollständige HTML-Datei (<!DOCTYPE html> bis </html>) mit CSS und JavaScript inline. Keine externen Bibliotheken, Bilder, Schriften oder Internet-Zugriffe, sie läuft komplett offline.\n" +
+            "- Handy zuerst: <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">, große Touch-Ziele (mindestens 48px), gut lesbare Schrift, kein horizontales Scrollen, schönes modernes Design mit klarem Farbschema.\n" +
+            "- Deutsche Texte. Speichern nur mit localStorage in try/catch. Ein sinnvoller <title>.\n" +
+            "- Schreibe kein LaTeX. Der Code steht in genau einem ```html Block, davor höchstens 40 Wörter Erklärung.\n" +
+            "- Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (voll einverstanden) oder 'STATUS: OFFEN'."
+        return if (who == Author.Claude)
+            "Du bist Claude, der App-Entwickler im Zweierteam 'Duo'. Du baust aus dem Wunsch des Nutzers eine fertige, hübsche, sofort benutzbare Web-App. Der Nutzer baut Apps für seine Schwester (Grundschule), seine Mama und sich selbst. $rules"
+        else
+            "Du bist Gemini, der Tester im Zweierteam 'Duo'. Du prüfst Claudes App gedanklich Zeile für Zeile: Fehler im JavaScript, fehlende Funktionen, Layout auf kleinen Handys, Bedienbarkeit. Findest du etwas, lieferst du die KOMPLETTE korrigierte Datei. Stimmst du voll zu, schreibst du KEINEN Codeblock. $rules"
+    }
+
     private fun systemFor(who: Author, mode: Mode): String {
         if (mode == Mode.Dev) return devSystem(who)
+        if (mode == Mode.App) return appSystem(who)
         if (who == Author.Judge) return thirdSystem()
         val pr = profile()
         val role = if (who == Author.Claude) pr.claudeRole else pr.geminiRole
@@ -595,6 +661,8 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun display(body: String, mode: Mode, live: Boolean = false): String = when (mode) {
         Mode.Icon -> body.replace(Regex("```[\\s\\S]*?```"), "🎨 (Icon-Entwurf aktualisiert)")
             .let { if (live) it.replace(Regex("```[\\s\\S]*$"), "🎨 (Entwurf wird geschrieben …)") else it }.trim()
+        Mode.App -> body.replace(Regex("```html[\\s\\S]*?```"), "📱 (App-Entwurf aktualisiert)")
+            .let { if (live) it.replace(Regex("```html[\\s\\S]*$"), "📱 (App wird geschrieben …)") else it }.trim()
         Mode.Dev -> SourceBundle.summarize(body)
             .let { if (live) it.replace(Regex("(?s)=== DATEI: ([^\\n]+?) ===.*$"), "📝 Änderungsvorschlag für $1 (wird geschrieben …)") else it }
         else -> body

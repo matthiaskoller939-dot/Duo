@@ -46,7 +46,7 @@ interface Ai {
     suspend fun ask(system: String, user: String, big: Boolean = false, image: String? = null, onDelta: ((String) -> Unit)? = null): String
 }
 
-class ClaudeAi(private val key: String, private val model: String) : Ai {
+class ClaudeAi(private val key: String, private val model: String, private val search: Boolean = false) : Ai {
     override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val content0: Any = if (image == null) user else JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", image)))
@@ -57,6 +57,7 @@ class ClaudeAi(private val key: String, private val model: String) : Ai {
             .put("stream", true)
             .put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content0)))
+            .also { if (search) it.put("tools", JSONArray().put(JSONObject().put("type", "web_search_20250305").put("name", "web_search").put("max_uses", 3))) }
             .toString()
         val sb = StringBuilder()
         postStream(
@@ -74,7 +75,7 @@ class ClaudeAi(private val key: String, private val model: String) : Ai {
     }
 }
 
-class GeminiAi(private val key: String, private val model: String) : Ai {
+class GeminiAi(private val key: String, private val model: String, private val search: Boolean = false) : Ai {
     override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val parts0 = JSONArray()
         if (image != null) parts0.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", image)))
@@ -83,6 +84,7 @@ class GeminiAi(private val key: String, private val model: String) : Ai {
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts0)))
             .put("generationConfig", JSONObject().put("maxOutputTokens", if (big) 16000 else 4096))
+            .also { if (search) it.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject()))) }
             .toString()
         val sb = StringBuilder()
         postStream(
