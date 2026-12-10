@@ -19,6 +19,9 @@ class Prefs(ctx: Context) {
     var voiceOut: Boolean get() = sp.getBoolean("voice", true); set(v) = sp.edit().putBoolean("voice", v).apply()
     var voiceLoop: Boolean get() = sp.getBoolean("voiceloop", false); set(v) = sp.edit().putBoolean("voiceloop", v).apply()
     var autoMerge: Boolean get() = sp.getBoolean("automerge", false); set(v) = sp.edit().putBoolean("automerge", v).apply()
+    var profilesJson: String get() = get("profiles", "[]"); set(v) = put("profiles", v)
+    var lastChat: String get() = get("lastchat", ""); set(v) = put("lastchat", v)
+    var lastProfile: String get() = get("lastprofile", "std"); set(v) = put("lastprofile", v)
     var iconSpec: String get() = get("icon", ""); set(v) = put("icon", v)
     val hasKeys get() = claudeKey.isNotBlank() && geminiKey.isNotBlank()
 }

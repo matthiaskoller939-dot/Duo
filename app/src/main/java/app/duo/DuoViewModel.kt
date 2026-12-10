@@ -11,6 +11,10 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.duo.data.Ai
+import app.duo.data.ChatMeta
+import app.duo.data.ChatStore
+import app.duo.data.Profile
+import app.duo.data.Profiles
 import app.duo.data.ClaudeAi
 import app.duo.data.GeminiAi
 import app.duo.data.IconSpec
@@ -52,6 +56,11 @@ data class UiState(
     val wantListen: Boolean = false,
     val pending: List<FileChange> = emptyList(),
     val publishing: Boolean = false,
+    val chats: List<ChatMeta> = emptyList(),
+    val chatId: String = "",
+    val chatTitle: String = "Neuer Chat",
+    val profiles: List<Profile> = Profiles.builtins,
+    val profileId: String = "std",
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -67,7 +76,19 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private var nextId = 0L
     private var started = false
     private var lastTask = ""
+    private val store = ChatStore(app)
+    private var chatId = newId()
+    private var chatTitle = "Neuer Chat"
+    private var profileId = prefs.lastProfile
+    private fun newId() = java.util.UUID.randomUUID().toString().take(12)
+    private fun allProfiles() = Profiles.builtins + Profiles.parse(prefs.profilesJson)
+    private fun profile(id: String = profileId) = allProfiles().firstOrNull { it.id == id } ?: Profiles.builtins.first()
     private val source: String by lazy { SourceBundle.load(app) }
+
+    init {
+        val last = store.list().let { l -> l.firstOrNull { it.id == prefs.lastChat } ?: l.firstOrNull() }
+        if (last != null) openChat(last.id) else syncMeta()
+    }
 
     private fun loadIcon(): ImageBitmap? =
         prefs.iconSpec.takeIf { it.isNotBlank() }?.let { runCatching { IconSpec.render(it, 256).asImageBitmap() }.getOrNull() }
@@ -78,6 +99,65 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         started = true
         checkUpdate()
         if (prefs.hasKeys && prefs.iconSpec.isBlank()) startIcon()
+    }
+
+    private fun syncMeta() = _ui.update {
+        it.copy(chats = store.list(), chatId = chatId, chatTitle = chatTitle, profiles = allProfiles(), profileId = profileId)
+    }
+
+    private fun persist() {
+        val msgs = _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }
+        if (msgs.isNotEmpty()) store.save(ChatMeta(chatId, chatTitle, profileId, System.currentTimeMillis()), msgs)
+        prefs.lastChat = chatId
+        syncMeta()
+    }
+
+    fun newChat() {
+        if (_ui.value.running) stop() else persist()
+        chatId = newId(); chatTitle = "Neuer Chat"; profileId = prefs.lastProfile
+        _ui.update { it.copy(msgs = emptyList(), round = 0, agreed = false, claudeAgree = false, geminiAgree = false, pending = emptyList(), error = null, info = null) }
+        syncMeta()
+    }
+
+    fun openChat(id: String) {
+        if (id == chatId && _ui.value.msgs.isNotEmpty()) return
+        if (_ui.value.running) stop() else persist()
+        val (meta, msgs) = store.load(id) ?: return
+        chatId = meta.id; chatTitle = meta.title; profileId = meta.profileId
+        nextId = (msgs.maxOfOrNull { it.id } ?: 0L) + 1
+        _ui.update { it.copy(msgs = msgs, round = 0, agreed = false, claudeAgree = false, geminiAgree = false, pending = emptyList(), error = null, info = null) }
+        prefs.lastChat = chatId
+        syncMeta()
+    }
+
+    fun deleteChat(id: String) {
+        store.delete(id)
+        if (id == chatId) { chatId = newId(); chatTitle = "Neuer Chat"; _ui.update { it.copy(msgs = emptyList(), round = 0, agreed = false, pending = emptyList()) } }
+        syncMeta()
+    }
+
+    fun setProfile(id: String) { profileId = id; prefs.lastProfile = id; persist(); syncMeta() }
+
+    fun saveProfile(p: Profile) {
+        val custom = Profiles.parse(prefs.profilesJson).filterNot { it.id == p.id } + p.copy(builtin = false)
+        prefs.profilesJson = Profiles.toJson(custom)
+        setProfile(p.id)
+    }
+
+    fun deleteProfile(id: String) {
+        prefs.profilesJson = Profiles.toJson(Profiles.parse(prefs.profilesJson).filterNot { it.id == id })
+        if (profileId == id) { profileId = "std"; prefs.lastProfile = "std" }
+        syncMeta()
+    }
+
+    fun newProfileId() = "p" + newId()
+
+    /** Letzte Antwort der KIs, zum Kopieren. */
+    fun lastAnswer(): String = _ui.value.msgs.lastOrNull { it.author != Author.User && it.text.isNotBlank() }?.text.orEmpty()
+
+    /** Ganzer Chat als Text, zum Teilen. */
+    fun chatText(): String = _ui.value.msgs.filter { it.text.isNotBlank() }.joinToString("\n\n") {
+        (when (it.author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Ich" }) + ": " + it.text
     }
 
     fun checkUpdate(manual: Boolean = false) {
@@ -118,7 +198,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             .put("ck", prefs.claudeKey).put("gk", prefs.geminiKey)
             .put("cm", prefs.claudeModel).put("gm", prefs.geminiModel)
             .put("repo", prefs.repo).put("rounds", prefs.maxRounds)
-            .put("voice", prefs.voiceOut).put("loop", prefs.voiceLoop)
+            .put("voice", prefs.voiceOut).put("loop", prefs.voiceLoop).put("pf", prefs.profilesJson)
         return "DUO1:" + android.util.Base64.encodeToString(o.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
     }
 
@@ -131,6 +211,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         o.optString("repo").takeIf { it.contains('/') }?.let { prefs.repo = it }
         prefs.maxRounds = o.optInt("rounds", 5)
         prefs.voiceOut = o.optBoolean("voice", true); prefs.voiceLoop = o.optBoolean("loop", false)
+        o.optString("pf").takeIf { it.startsWith("[") }?.let { prefs.profilesJson = it; syncMeta() }
         _ui.update { it.copy(info = "Einstellungen übernommen. Beide Keys sind jetzt eingetragen.", error = null) }
         true
     }.getOrElse {
@@ -159,6 +240,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         tts.stop()
         job?.cancel()
         _ui.update { it.copy(running = false, msgs = it.msgs.filterNot { m -> m.thinking }) }
+        persist()
     }
 
     fun startIcon() = start(
@@ -167,7 +249,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         Mode.Icon,
     )
 
-    fun start(task: String, mode: Mode = Mode.Project, keepChat: Boolean = false) {
+    fun start(task: String, mode: Mode = Mode.Project) {
         if (job?.isActive == true || task.isBlank()) return
         job = viewModelScope.launch {
             if (!prefs.hasKeys) {
@@ -179,16 +261,17 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             lastTask = task
+            if (chatTitle == "Neuer Chat") chatTitle = when (mode) { Mode.Icon -> "🎨 App-Icon"; Mode.Dev -> "🛠 Weiterentwicklung"; else -> task.trim().replace("\n", " ").take(32) }
             tts.stop()
             val claude: Ai = ClaudeAi(prefs.claudeKey.trim(), prefs.claudeModel.trim())
             val gemini: Ai = GeminiAi(prefs.geminiKey.trim(), prefs.geminiModel.trim())
             val max = prefs.maxRounds
-            val carry = if (keepChat) _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }.takeLast(6)
+            val carry = if (mode == Mode.Project) _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }.takeLast(6)
                 .joinToString("\n") { "[${it.author.name}] ${it.text}" } else ""
             val goal = if (carry.isNotBlank()) "Frühere Unterhaltung:\n$carry\n\nNeue Nachricht des Nutzers: $task" else task
             _ui.update {
                 it.copy(
-                    msgs = if (keepChat) it.msgs + Msg(nextId++, Author.User, task) else emptyList(),
+                    msgs = it.msgs + Msg(nextId++, Author.User, task),
                     round = 1, maxRounds = max, running = true, agreed = false, mode = mode,
                     claudeAgree = false, geminiAgree = false, error = null, info = null, wantListen = false, pending = emptyList(),
                 )
@@ -229,6 +312,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(running = false, msgs = it.msgs.filterNot { m -> m.thinking }, error = friendly(current, e)) }
+                persist()
             }
         }
     }
@@ -254,6 +338,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             } else info = "Keine Einigung. Es wird nichts verändert."
         }
         _ui.update { it.copy(running = false, agreed = agreed, info = info, error = err, pending = pending) }
+        persist()
     }
 
     fun discardPending() = _ui.update { it.copy(pending = emptyList(), info = "Vorschlag verworfen.") }
@@ -354,10 +439,8 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun systemFor(who: Author, mode: Mode): String {
         if (mode == Mode.Dev) return devSystem(who)
-        val role = if (who == Author.Claude)
-            "Du bist Claude, der Planer im Zweierteam 'Duo'. Du entwirfst und verbesserst Vorschläge."
-        else
-            "Du bist Gemini, der kritische Prüfer im Zweierteam 'Duo'. Du prüfst Vorschläge, nennst konkrete Schwächen und schlägst Verbesserungen vor."
+        val pr = profile()
+        val role = if (who == Author.Claude) pr.claudeRole else pr.geminiRole
         return role + " Antworte auf Deutsch, locker und kurz (maximal 120 Wörter" + (if (mode == Mode.Icon) ", das JSON zählt nicht mit" else "") + "). " +
             "Beende jede Antwort mit einer letzten Zeile 'STATUS: EINIG' (du bist mit dem aktuellen Stand voll einverstanden) oder 'STATUS: OFFEN' (es gibt noch etwas zu verbessern)."
     }

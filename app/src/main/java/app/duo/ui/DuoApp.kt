@@ -11,6 +11,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.platform.LocalContext
+import app.duo.data.Profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +74,10 @@ fun DuoApp(vm: DuoViewModel) {
     val s by vm.ui.collectAsStateWithLifecycle()
     var task by rememberSaveable { mutableStateOf("") }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showChats by rememberSaveable { mutableStateOf(false) }
+    var editProfile by remember { mutableStateOf<Profile?>(null) }
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val extras = DuoTheme.extras
     val listState = rememberLazyListState()
@@ -75,7 +86,7 @@ fun DuoApp(vm: DuoViewModel) {
         if (r.resultCode == Activity.RESULT_OK && !text.isNullOrBlank()) {
             task = text
             vm.clearMessages()
-            vm.start(text, keepChat = vm.prefs.voiceLoop)
+            vm.start(text)
         }
     }
     fun listen() {
@@ -111,8 +122,32 @@ fun DuoApp(vm: DuoViewModel) {
             val icon = s.iconBitmap
             if (icon != null) Image(icon, "Duo-Icon", Modifier.size(40.dp).clip(CircleShape))
             else Box(Modifier.size(40.dp).background(extras.brandBrush, CircleShape))
-            Text("Duo", style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush), modifier = Modifier.weight(1f))
-            TextButton(onClick = { showSettings = true }) { Text("Einstellungen", color = extras.textMuted) }
+            Column(Modifier.weight(1f)) {
+                Text("Duo", style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush))
+                Text(s.chatTitle, color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            }
+            TextButton(onClick = { showChats = true }) { Text("Chats", color = extras.textMuted) }
+            TextButton(onClick = { showSettings = true }) { Text("⚙", color = extras.textMuted) }
+        }
+
+        // Profile
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(s.profiles, key = { it.id }) { pr ->
+                val sel = pr.id == s.profileId
+                Box(
+                    Modifier.clip(MaterialTheme.shapes.large)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(BorderStroke(if (sel) 2.dp else 1.dp, if (sel) extras.claude else extras.textMuted.copy(alpha = 0.3f)), MaterialTheme.shapes.large)
+                        .clickable(enabled = !s.running) { vm.setProfile(pr.id) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) { Text("${pr.emoji} ${pr.name}", color = if (sel) MaterialTheme.colorScheme.onSurface else extras.textMuted, style = MaterialTheme.typography.bodyMedium) }
+            }
+            item {
+                Row {
+                    TextButton(onClick = { editProfile = s.profiles.firstOrNull { it.id == s.profileId } }) { Text("✎", color = extras.textMuted) }
+                    TextButton(onClick = { editProfile = Profile(vm.newProfileId(), "", "⭐", "Du bist Claude im Zweierteam 'Duo'. ", "Du bist Gemini im Zweierteam 'Duo'. ") }) { Text("＋", color = extras.textMuted) }
+                }
+            }
         }
 
         // Update-Hinweis
@@ -143,7 +178,7 @@ fun DuoApp(vm: DuoViewModel) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (s.msgs.isEmpty()) {
                 Text(
-                    "Gib unten eine Aufgabe ein. Claude und Gemini legen dann von selbst los und sprechen sich ab, bis beide einverstanden sind.",
+                    "Wähle oben ein Profil und gib unten eine Aufgabe ein. Claude und Gemini legen von selbst los und sprechen sich ab, bis beide einverstanden sind.",
                     color = extras.textMuted, modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
             } else {
@@ -164,7 +199,15 @@ fun DuoApp(vm: DuoViewModel) {
                     }
                     if (s.agreed) item {
                         DuoCard(glow = extras.agree, modifier = Modifier.fillMaxWidth()) {
-                            Text("Beide sind sich einig!", style = MaterialTheme.typography.titleMedium, color = extras.agree)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Beide sind sich einig!", style = MaterialTheme.typography.titleMedium, color = extras.agree)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DuoButton("Antwort kopieren", onClick = { clipboard.setText(AnnotatedString(vm.lastAnswer())) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+                                    DuoButton("Chat teilen", onClick = {
+                                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.chatText()), null))
+                                    }, modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }
@@ -192,7 +235,7 @@ fun DuoApp(vm: DuoViewModel) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DuoButton("🎤 Sprechen", onClick = { listen() }, modifier = Modifier.weight(1f))
-                DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task, keepChat = vm.prefs.voiceLoop) }, modifier = Modifier.weight(1f))
+                DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task); task = "" }, modifier = Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
@@ -202,6 +245,8 @@ fun DuoApp(vm: DuoViewModel) {
     }
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
+    if (showChats) ChatsDialog(vm, onClose = { showChats = false })
+    editProfile?.let { ProfileDialog(vm, it, onClose = { editProfile = null }) }
 }
 
 @Composable
@@ -275,6 +320,73 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                     DuoButton("Eigene APK bauen", onClick = { save(); vm.buildOwnApk(); onClose() })
                 }
                 Text("Version ${BuildConfig.VERSION_NAME}", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+    )
+}
+
+@Composable
+private fun ChatsDialog(vm: DuoViewModel, onClose: () -> Unit) {
+    val s by vm.ui.collectAsStateWithLifecycle()
+    val extras = DuoTheme.extras
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text("Schließen") } },
+        title = { Text("Deine Chats") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DuoButton("＋ Neuer Chat", onClick = { vm.newChat(); onClose() }, modifier = Modifier.fillMaxWidth())
+                if (s.chats.isEmpty()) Text("Noch keine gespeicherten Chats.", color = extras.textMuted)
+                s.chats.forEach { c ->
+                    val pr = s.profiles.firstOrNull { it.id == c.profileId }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${pr?.emoji ?: "🤝"} ${c.title}",
+                            color = if (c.id == s.chatId) extras.claude else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f).clickable { vm.openChat(c.id); onClose() }.padding(vertical = 10.dp),
+                        )
+                        TextButton(onClick = { vm.deleteChat(c.id) }) { Text("Löschen", color = extras.danger) }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ProfileDialog(vm: DuoViewModel, start: Profile, onClose: () -> Unit) {
+    var name by mutableStateOf(if (start.builtin) start.name + " (eigene)" else start.name)
+    var emoji by mutableStateOf(start.emoji)
+    var cr by mutableStateOf(start.claudeRole)
+    var gr by mutableStateOf(start.geminiRole)
+    val isCustom = !start.builtin
+    val id = if (start.builtin) vm.newProfileId() else start.id
+
+    @Composable
+    fun field(label: String, value: String, lines: Int = 1, set: (String) -> Unit) = OutlinedTextField(
+        value = value, onValueChange = set, label = { Text(label) }, minLines = lines, modifier = Modifier.fillMaxWidth(),
+    )
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank() && cr.isNotBlank() && gr.isNotBlank()) { vm.saveProfile(Profile(id, name.trim(), emoji.trim().ifBlank { "⭐" }, cr.trim(), gr.trim())); onClose() }
+            }) { Text("Speichern") }
+        },
+        dismissButton = {
+            Row {
+                if (isCustom && start.name.isNotBlank()) TextButton(onClick = { vm.deleteProfile(start.id); onClose() }) { Text("Löschen", color = DuoTheme.extras.danger) }
+                TextButton(onClick = onClose) { Text("Abbrechen") }
+            }
+        },
+        title = { Text(if (start.builtin) "Eigenes Profil aus Vorlage" else if (start.name.isBlank()) "Neues Profil" else "Profil bearbeiten") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                field("Name", name) { name = it }
+                field("Symbol (ein Emoji)", emoji) { emoji = it.take(4) }
+                field("Rolle von Claude", cr, 3) { cr = it }
+                field("Rolle von Gemini", gr, 3) { gr = it }
             }
         },
     )
