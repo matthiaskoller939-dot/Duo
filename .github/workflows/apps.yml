@@ -1,0 +1,39 @@
+name: Web-App als APK bauen
+on:
+  push:
+    branches: ['appbuild/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Geaenderte Apps bauen und veroeffentlichen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          changed=$(git diff --name-only HEAD~1 HEAD -- 'apps/*/index.html' | cut -d/ -f2 | sort -u)
+          if [ -z "$changed" ]; then echo "Keine App geaendert."; exit 0; fi
+          for slug in $changed; do
+            case "$slug" in *[!a-z0-9]*) echo "Ungueltiger Name $slug"; exit 1;; esac
+            name=$(tr '\n' ' ' < "apps/$slug/index.html" | grep -oiE '<title>[^<]*</title>' | head -1 | sed -E 's/<[^>]*>//g' | tr -cd '[:alnum:] _-' | cut -c1-30)
+            if [ -z "$name" ]; then name="Web-App"; fi
+            rm -rf apptemplate/app/src/main/assets
+            mkdir -p apptemplate/app/src/main/assets
+            cp "apps/$slug/index.html" apptemplate/app/src/main/assets/index.html
+            gradle -p apptemplate assembleDebug --no-daemon -PappId="app.duo.web.$slug" -PappName="$name" -PversionCode=${{ github.run_number }}
+            cp apptemplate/app/build/outputs/apk/debug/app-debug.apk "$slug.apk"
+            gh release create "app-$slug-${{ github.run_number }}" "$slug.apk" --target "${{ github.sha }}" --latest=false --title "$name" --notes "Automatisch gebaute Web-App. APK installieren und oeffnen."
+          done
