@@ -22,6 +22,10 @@ class Prefs(ctx: Context) {
     var profilesJson: String get() = get("profiles", "[]"); set(v) = put("profiles", v)
     var lastChat: String get() = get("lastchat", ""); set(v) = put("lastchat", v)
     var lastProfile: String get() = get("lastprofile", "std"); set(v) = put("lastprofile", v)
+    var judgeUrl: String get() = get("ju", "https://api.mistral.ai/v1/chat/completions"); set(v) = put("ju", v)
+    var judgeKey: String get() = get("jk", ""); set(v) = put("jk", v)
+    var judgeModel: String get() = get("jm", "mistral-small-latest"); set(v) = put("jm", v)
+    val hasJudge get() = judgeKey.isNotBlank() && judgeUrl.startsWith("http")
     var iconSpec: String get() = get("icon", ""); set(v) = put("icon", v)
     val hasKeys get() = claudeKey.isNotBlank() && geminiKey.isNotBlank()
 }

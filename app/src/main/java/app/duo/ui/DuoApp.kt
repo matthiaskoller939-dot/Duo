@@ -17,6 +17,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.platform.LocalContext
 import app.duo.data.Profile
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +91,15 @@ fun DuoApp(vm: DuoViewModel) {
             vm.clearMessages()
             vm.start(text)
         }
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) vm.attachImage(uri) }
+    var camUri by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) camUri?.let { vm.attachImage(it) } }
+    fun takePhoto() {
+        val f = File(File(ctx.cacheDir, "photos").apply { mkdirs() }, "foto-${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+        camUri = uri
+        try { camera.launch(uri) } catch (e: ActivityNotFoundException) { vm.showError("Keine Kamera-App gefunden. Nimm das Foto bitte über die Galerie.") }
     }
     fun listen() {
         try {
@@ -197,10 +209,10 @@ fun DuoApp(vm: DuoViewModel) {
                             }
                         }
                     }
-                    if (s.agreed) item {
+                    if (s.agreed || s.judged) item {
                         DuoCard(glow = extras.agree, modifier = Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Beide sind sich einig!", style = MaterialTheme.typography.titleMedium, color = extras.agree)
+                                Text(if (s.agreed) "Beide sind sich einig!" else "Der Schiedsrichter hat entschieden.", style = MaterialTheme.typography.titleMedium, color = extras.agree)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     DuoButton("Antwort kopieren", onClick = { clipboard.setText(AnnotatedString(vm.lastAnswer())) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
                                     DuoButton("Chat teilen", onClick = {
@@ -233,6 +245,17 @@ fun DuoApp(vm: DuoViewModel) {
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
             )
+            s.imageThumb?.let { th ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Image(th, "Angehängtes Foto", Modifier.size(56.dp).clip(MaterialTheme.shapes.small))
+                    Text("Foto angehängt", color = extras.textMuted, modifier = Modifier.weight(1f))
+                    TextButton(onClick = vm::clearImage) { Text("Entfernen", color = extras.danger) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DuoButton("🖼 Galerie", onClick = { gallery.launch("image/*") }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+                DuoButton("📷 Kamera", onClick = { takePhoto() }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DuoButton("🎤 Sprechen", onClick = { listen() }, modifier = Modifier.weight(1f))
                 DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task); task = "" }, modifier = Modifier.weight(1f))
@@ -269,6 +292,9 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var voice by mutableStateOf(p.voiceOut)
     var loop by mutableStateOf(p.voiceLoop)
     var auto by mutableStateOf(p.autoMerge)
+    var jurl by mutableStateOf(p.judgeUrl)
+    var jkey by mutableStateOf(p.judgeKey)
+    var jmodel by mutableStateOf(p.judgeModel)
     val clip = LocalClipboardManager.current
 
     @Composable
@@ -279,7 +305,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.judgeUrl = jurl.trim(); p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -292,6 +318,11 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 field("Claude Modell", cm) { cm = it }
                 field("Gemini API-Key", gk, true) { gk = it }
                 field("Gemini Modell", gm) { gm = it }
+                Text("Schiedsrichter (dritte KI, optional)", style = MaterialTheme.typography.titleMedium)
+                Text("Springt ein, wenn sich Claude und Gemini nicht einigen. Standard ist Mistral (kostenloser Key auf console.mistral.ai). Jede OpenAI-kompatible KI geht.", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+                field("Schiedsrichter API-Key", jkey, true) { jkey = it }
+                field("Schiedsrichter Modell", jmodel) { jmodel = it }
+                field("Schiedsrichter Adresse", jurl) { jurl = it }
                 TextButton(onClick = { show = !show }) { Text(if (show) "Keys verbergen" else "Keys anzeigen") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Antworten vorlesen", modifier = Modifier.weight(1f))
@@ -329,6 +360,8 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 private fun ChatsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     val s by vm.ui.collectAsStateWithLifecycle()
     val extras = DuoTheme.extras
+    var q by remember { mutableStateOf("") }
+    val hits = remember(q, s.chats) { vm.searchChats(q) }
     AlertDialog(
         onDismissRequest = onClose,
         confirmButton = { TextButton(onClick = onClose) { Text("Schließen") } },
@@ -336,6 +369,17 @@ private fun ChatsDialog(vm: DuoViewModel, onClose: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DuoButton("＋ Neuer Chat", onClick = { vm.newChat(); onClose() }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = q, onValueChange = { q = it }, label = { Text("Alle Chats durchsuchen") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (q.trim().length >= 2) {
+                    if (hits.isEmpty()) Text("Nichts gefunden.", color = extras.textMuted)
+                    hits.forEach { (c, snip) ->
+                        Column(Modifier.fillMaxWidth().clickable { vm.openChat(c.id); onClose() }.padding(vertical = 8.dp)) {
+                            Text(c.title, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                            Text(snip, color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                        }
+                    }
+                    return@Column
+                }
                 if (s.chats.isEmpty()) Text("Noch keine gespeicherten Chats.", color = extras.textMuted)
                 s.chats.forEach { c ->
                     val pr = s.profiles.firstOrNull { it.id == c.profileId }

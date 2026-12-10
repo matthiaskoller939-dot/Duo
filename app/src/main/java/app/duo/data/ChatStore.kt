@@ -39,5 +39,27 @@ class ChatStore(ctx: Context) {
         runCatching { file(meta.id).writeText(o.toString()) }
     }
 
+    /** Volltextsuche über alle Chats: liefert Chat und einen Ausschnitt um die Fundstelle. */
+    fun search(q: String): List<Pair<ChatMeta, String>> {
+        val needle = q.trim().lowercase()
+        if (needle.length < 2) return emptyList()
+        return (dir.listFiles() ?: emptyArray()).mapNotNull { f ->
+            runCatching {
+                val o = JSONObject(f.readText())
+                val m = meta(o)
+                val arr = o.getJSONArray("msgs")
+                var hit: String? = if (m.title.lowercase().contains(needle)) m.title else null
+                var i = 0
+                while (hit == null && i < arr.length()) {
+                    val t = arr.getJSONObject(i).getString("t")
+                    val at = t.lowercase().indexOf(needle)
+                    if (at >= 0) hit = "…" + t.substring((at - 30).coerceAtLeast(0), (at + 60).coerceAtMost(t.length)).replace("\n", " ") + "…"
+                    i++
+                }
+                hit?.let { m to it }
+            }.getOrNull()
+        }.sortedByDescending { it.first.updated }
+    }
+
     fun delete(id: String) { file(id).delete() }
 }

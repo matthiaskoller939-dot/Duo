@@ -203,7 +203,7 @@ fun ThinkingIndicator(color: Color, modifier: Modifier = Modifier) {
 
 // ---------------------------------------------------------------- Chat-Blase
 
-enum class Author { Claude, Gemini, User }
+enum class Author { Claude, Gemini, User, Judge }
 
 @Composable
 fun ChatBubble(
@@ -218,18 +218,21 @@ fun ChatBubble(
         Author.Claude -> extras.claude
         Author.Gemini -> extras.gemini
         Author.User -> MaterialTheme.colorScheme.onSurfaceVariant
+        Author.Judge -> androidx.compose.ui.graphics.Color(0xFFB794F6)
     }
     val shape = when (author) {
         Author.Claude -> RoundedCornerShape(24.dp, 24.dp, 24.dp, 6.dp)
         Author.Gemini -> RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp)
         Author.User -> RoundedCornerShape(24.dp)
+        Author.Judge -> RoundedCornerShape(24.dp)
     }
     val align = when (author) {
         Author.Claude -> Alignment.Start
         Author.Gemini -> Alignment.End
         Author.User -> Alignment.CenterHorizontally
+        Author.Judge -> Alignment.CenterHorizontally
     }
-    val name = when (author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Du" }
+    val name = when (author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Du"; Author.Judge -> "Schiedsrichter" }
 
     // Einfedern beim Erscheinen (Spring mit leichtem Nachfedern)
     var shown by remember { mutableStateOf(false) }

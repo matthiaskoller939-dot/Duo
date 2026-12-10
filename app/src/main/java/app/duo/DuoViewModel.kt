@@ -2,6 +2,9 @@ package app.duo
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.speech.tts.TextToSpeech
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -17,6 +20,8 @@ import app.duo.data.Profile
 import app.duo.data.Profiles
 import app.duo.data.ClaudeAi
 import app.duo.data.GeminiAi
+import app.duo.data.ImageUtil
+import app.duo.data.OpenAiCompatAi
 import app.duo.data.IconSpec
 import app.duo.data.FileChange
 import app.duo.data.Prefs
@@ -61,6 +66,9 @@ data class UiState(
     val chatTitle: String = "Neuer Chat",
     val profiles: List<Profile> = Profiles.builtins,
     val profileId: String = "std",
+    val image: String? = null,
+    val imageThumb: ImageBitmap? = null,
+    val judged: Boolean = false,
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -150,14 +158,26 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         syncMeta()
     }
 
+    fun attachImage(uri: Uri) {
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { ImageUtil.load(app, uri) }
+            if (r == null) _ui.update { it.copy(error = "Das Foto konnte nicht gelesen werden. Bitte ein anderes versuchen.") }
+            else _ui.update { it.copy(image = r.first, imageThumb = r.second.asImageBitmap(), error = null) }
+        }
+    }
+
+    fun clearImage() = _ui.update { it.copy(image = null, imageThumb = null) }
+
     fun newProfileId() = "p" + newId()
 
     /** Letzte Antwort der KIs, zum Kopieren. */
+    fun searchChats(q: String) = store.search(q)
+
     fun lastAnswer(): String = _ui.value.msgs.lastOrNull { it.author != Author.User && it.text.isNotBlank() }?.text.orEmpty()
 
     /** Ganzer Chat als Text, zum Teilen. */
     fun chatText(): String = _ui.value.msgs.filter { it.text.isNotBlank() }.joinToString("\n\n") {
-        (when (it.author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Ich" }) + ": " + it.text
+        (when (it.author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Ich"; Author.Judge -> "Schiedsrichter" }) + ": " + it.text
     }
 
     fun checkUpdate(manual: Boolean = false) {
@@ -198,7 +218,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             .put("ck", prefs.claudeKey).put("gk", prefs.geminiKey)
             .put("cm", prefs.claudeModel).put("gm", prefs.geminiModel)
             .put("repo", prefs.repo).put("rounds", prefs.maxRounds)
-            .put("voice", prefs.voiceOut).put("loop", prefs.voiceLoop).put("pf", prefs.profilesJson)
+            .put("voice", prefs.voiceOut).put("loop", prefs.voiceLoop).put("pf", prefs.profilesJson).put("ju", prefs.judgeUrl).put("jk", prefs.judgeKey).put("jm", prefs.judgeModel)
         return "DUO1:" + android.util.Base64.encodeToString(o.toString().toByteArray(), android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
     }
 
@@ -211,6 +231,8 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         o.optString("repo").takeIf { it.contains('/') }?.let { prefs.repo = it }
         prefs.maxRounds = o.optInt("rounds", 5)
         prefs.voiceOut = o.optBoolean("voice", true); prefs.voiceLoop = o.optBoolean("loop", false)
+        o.optString("ju").takeIf { it.startsWith("http") }?.let { prefs.judgeUrl = it }
+        prefs.judgeKey = o.optString("jk"); o.optString("jm").takeIf { it.isNotBlank() }?.let { prefs.judgeModel = it }
         o.optString("pf").takeIf { it.startsWith("[") }?.let { prefs.profilesJson = it; syncMeta() }
         _ui.update { it.copy(info = "Einstellungen übernommen. Beide Keys sind jetzt eingetragen.", error = null) }
         true
@@ -226,7 +248,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         if (!prefs.voiceOut || !ttsReady) return
         val clean = text.replace(Regex("[^\\p{L}\\p{N}\\p{P}\\s]"), "").trim()
         if (clean.isEmpty()) return
-        tts.setPitch(if (who == Author.Claude) 0.9f else 1.15f)
+        tts.setPitch(when (who) { Author.Claude -> 0.9f; Author.Gemini -> 1.15f; else -> 1.0f })
         tts.setSpeechRate(1.05f)
         tts.speak(clean, TextToSpeech.QUEUE_ADD, null, "m$id")
     }
@@ -250,7 +272,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     )
 
     fun start(task: String, mode: Mode = Mode.Project) {
-        if (job?.isActive == true || task.isBlank()) return
+        if (job?.isActive == true) return
+        val img = if (mode == Mode.Project) _ui.value.image else null
+        val task = task.ifBlank { if (img != null) "Schaut euch das Foto an und hilft mir damit." else return }
         job = viewModelScope.launch {
             if (!prefs.hasKeys) {
                 _ui.update { it.copy(error = "Bitte zuerst beide API-Keys in den Einstellungen eintragen.") }
@@ -271,7 +295,8 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
             val goal = if (carry.isNotBlank()) "Frühere Unterhaltung:\n$carry\n\nNeue Nachricht des Nutzers: $task" else task
             _ui.update {
                 it.copy(
-                    msgs = it.msgs + Msg(nextId++, Author.User, task),
+                    msgs = it.msgs + Msg(nextId++, Author.User, (if (img != null) "📷 " else "") + task),
+                    image = null, imageThumb = null, judged = false,
                     round = 1, maxRounds = max, running = true, agreed = false, mode = mode,
                     claudeAgree = false, geminiAgree = false, error = null, info = null, wantListen = false, pending = emptyList(),
                 )
@@ -288,7 +313,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         current = who
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
-                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(goal, log, mode), big = mode == Mode.Dev)
+                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(goal, log, mode), big = mode == Mode.Dev, image = img)
                         val (body, agree) = splitStatus(raw)
                         log += who to body
                         if (agree) { if (who == Author.Claude) cA = true else gA = true } else { cA = false; gA = false }
@@ -299,7 +324,20 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         if (cA && gA) { agreed = true; break@loop }
                     }
                 }
-                finish(mode, log, agreed)
+                var judged = false
+                if (mode == Mode.Project && !agreed && prefs.hasJudge && log.isNotEmpty()) {
+                    current = Author.Judge
+                    val id = nextId++
+                    _ui.update { it.copy(msgs = it.msgs + Msg(id, Author.Judge, "", thinking = true)) }
+                    val judge: Ai = OpenAiCompatAi(prefs.judgeUrl.trim(), prefs.judgeKey.trim(), prefs.judgeModel.trim())
+                    val raw = judge.ask(judgeSystem, userPrompt(goal, log, mode) + "\n\nClaude und Gemini haben sich nicht geeinigt. Entscheide jetzt.", image = img)
+                    val body = splitStatus(raw).first
+                    speak(Author.Judge, id, body)
+                    reveal(id, Author.Judge, body, objection = false)
+                    judged = true
+                    _ui.update { it.copy(judged = true) }
+                }
+                finish(mode, log, agreed, judged)
                 if (mode == Mode.Project && prefs.voiceLoop) {
                     if (prefs.voiceOut) {
                         delay(400)
@@ -317,9 +355,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun finish(mode: Mode, log: List<Pair<Author, String>>, agreed: Boolean) {
+    private fun finish(mode: Mode, log: List<Pair<Author, String>>, agreed: Boolean, judged: Boolean = false) {
         var err: String? = null
-        var info: String? = if (agreed) "Beide sind sich einig!" else "Rundenlimit erreicht, letzter Stand steht oben."
+        var info: String? = if (agreed) "Beide sind sich einig!" else if (judged) "Claude und Gemini waren uneins. Der Schiedsrichter hat entschieden." else "Rundenlimit erreicht, letzter Stand steht oben."
         if (mode == Mode.Icon) {
             val json = log.asReversed().firstNotNullOfOrNull { (_, t) -> IconSpec.extract(t)?.takeIf { IconSpec.isValid(it) } }
             if (json != null) {
@@ -388,7 +426,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun friendly(who: Author, e: Exception): String {
-        val name = if (who == Author.Claude) "Claude" else "Gemini"
+        val name = when (who) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; else -> "Der Schiedsrichter" }
         val m = e.message.orEmpty()
         return when {
             e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException ->
@@ -420,6 +458,10 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun setMsg(m: Msg) = _ui.update { s -> s.copy(msgs = s.msgs.map { if (it.id == m.id) m else it }) }
+
+    private val judgeSystem = "Du bist der unabhängige Schiedsrichter im Dreierteam 'Duo'. Claude und Gemini haben sich nicht geeinigt. " +
+        "Lies den Verlauf, wäge die Argumente fair ab und gib die beste endgültige Antwort auf die Aufgabe des Nutzers. " +
+        "Sag in einem Satz, wessen Argumente du stärker fandest. Antworte auf Deutsch, maximal 150 Wörter."
 
     private fun devSystem(who: Author): String {
         val role = if (who == Author.Claude)
