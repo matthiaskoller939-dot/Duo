@@ -424,7 +424,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 }
                 field("Schiedsrichter API-Key", jkey, true) { jkey = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionChip("Preset Groq", onClick = { jurl = "https://api.groq.com/openai/v1/chat/completions"; jmodel = "qwen/qwen3.6-27b"; jname = "Groq" })
+                    ActionChip("Preset Groq", onClick = { jurl = "https://api.groq.com/openai/v1/chat/completions"; jmodel = "llama-3.3-70b-versatile"; jname = "Groq" })
                     ActionChip("Preset Mistral", onClick = { jurl = "https://api.mistral.ai/v1/chat/completions"; jmodel = "mistral-small-latest"; jname = "Mistral" })
                 }
                 field("Schiedsrichter Modell", jmodel) { jmodel = it }
