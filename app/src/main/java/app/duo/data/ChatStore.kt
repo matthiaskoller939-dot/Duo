@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class ChatMeta(val id: String, val title: String, val profileId: String, val updated: Long)
+data class ChatMeta(val id: String, val title: String, val profileId: String, val updated: Long, val pinned: Boolean = false)
 
 /** Speichert jeden Chat als eigene kleine Datei im App-Speicher. */
 class ChatStore(ctx: Context) {
@@ -17,9 +17,9 @@ class ChatStore(ctx: Context) {
 
     fun list(): List<ChatMeta> = (dir.listFiles() ?: emptyArray()).mapNotNull { f ->
         runCatching { meta(JSONObject(f.readText())) }.getOrNull()
-    }.sortedByDescending { it.updated }
+    }.sortedWith(compareByDescending<ChatMeta> { it.pinned }.thenByDescending { it.updated })
 
-    private fun meta(o: JSONObject) = ChatMeta(o.getString("id"), o.optString("title", "Chat"), o.optString("profile", "std"), o.optLong("updated"))
+    private fun meta(o: JSONObject) = ChatMeta(o.getString("id"), o.optString("title", "Chat"), o.optString("profile", "std"), o.optLong("updated"), o.optBoolean("pinned"))
 
     fun load(id: String): Pair<ChatMeta, List<Msg>>? = runCatching {
         val o = JSONObject(file(id).readText())
@@ -35,7 +35,7 @@ class ChatStore(ctx: Context) {
         val arr = JSONArray()
         msgs.forEach { arr.put(JSONObject().put("id", it.id).put("a", it.author.name).put("t", it.text).put("o", it.objection)) }
         val o = JSONObject().put("id", meta.id).put("title", meta.title).put("profile", meta.profileId)
-            .put("updated", meta.updated).put("msgs", arr)
+            .put("updated", meta.updated).put("pinned", meta.pinned).put("msgs", arr)
         runCatching { file(meta.id).writeText(o.toString()) }
     }
 
@@ -59,6 +59,10 @@ class ChatStore(ctx: Context) {
                 hit?.let { m to it }
             }.getOrNull()
         }.sortedByDescending { it.first.updated }
+    }
+
+    fun setPinned(id: String, v: Boolean) {
+        runCatching { file(id).writeText(JSONObject(file(id).readText()).put("pinned", v).toString()) }
     }
 
     fun delete(id: String) { file(id).delete() }

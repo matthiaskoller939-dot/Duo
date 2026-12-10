@@ -194,10 +194,16 @@ fun DuoApp(vm: DuoViewModel) {
         // Chat
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (s.msgs.isEmpty()) {
-                Text(
-                    "Wähle oben ein Profil und gib unten eine Aufgabe ein. Claude und Gemini legen von selbst los und sprechen sich ab, bis beide einverstanden sind.",
-                    color = extras.textMuted, modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                )
+                Column(Modifier.align(Alignment.Center).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Wähle oben ein Profil und gib unten eine Aufgabe ein. Claude und Gemini legen von selbst los und sprechen sich ab, bis beide einverstanden sind.",
+                        color = extras.textMuted,
+                    )
+                    Text("Zum Ausprobieren:", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+                    (HINTS[s.profileId] ?: HINTS.getValue("std")).forEach { h ->
+                        Text("• $h", color = extras.claude, modifier = Modifier.clickable { task = h }.padding(vertical = 4.dp))
+                    }
+                }
             } else {
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(s.msgs, key = { it.id }) { m ->
@@ -245,7 +251,10 @@ fun DuoApp(vm: DuoViewModel) {
 
         // Eingabe / Stopp
         if (s.running) {
-            DuoButton("Stopp", onClick = vm::stop, style = DuoButtonStyle.Danger, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DuoButton("🎤 Unterbrechen", onClick = vm::interrupt, modifier = Modifier.weight(1f))
+                DuoButton("Stopp", onClick = vm::stop, style = DuoButtonStyle.Danger, modifier = Modifier.weight(1f))
+            }
         } else {
             TextField(
                 value = task, onValueChange = { task = it },
@@ -357,6 +366,13 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                     Text("Dauer-Sprachmodus (hört nach jeder Antwort wieder zu)", modifier = Modifier.weight(1f))
                     Switch(checked = loop, onCheckedChange = { loop = it })
                 }
+                Text("Aussehen", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val cur = vm.ui.collectAsStateWithLifecycle().value.theme
+                    listOf("System", "Dunkel", "Hell").forEachIndexed { i, label ->
+                        TextButton(onClick = { vm.setTheme(i) }) { Text(label, color = if (cur == i) DuoTheme.extras.claude else DuoTheme.extras.textMuted) }
+                    }
+                }
                 Text("Länge der Antworten", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("Kurz", "Normal", "Ausführlich").forEachIndexed { i, label ->
@@ -416,11 +432,12 @@ private fun ChatsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                     val pr = s.profiles.firstOrNull { it.id == c.profileId }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "${pr?.emoji ?: "🤝"} ${c.title}",
+                            (if (c.pinned) "📌 " else "") + "${pr?.emoji ?: "🤝"} ${c.title}",
                             color = if (c.id == s.chatId) extras.claude else MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             modifier = Modifier.weight(1f).clickable { vm.openChat(c.id); onClose() }.padding(vertical = 10.dp),
                         )
+                        TextButton(onClick = { vm.togglePin(c.id) }) { Text(if (c.pinned) "📌" else "📍") }
                         TextButton(onClick = { vm.deleteChat(c.id) }) { Text("Löschen", color = extras.danger) }
                     }
                 }
@@ -466,3 +483,12 @@ private fun ProfileDialog(vm: DuoViewModel, start: Profile, onClose: () -> Unit)
         },
     )
 }
+
+private val HINTS = mapOf(
+    "std" to listOf("Plant mit mir eine Geburtstagsfeier für 10 Leute", "Wie lerne ich am besten für eine Prüfung?", "Was koche ich heute mit Nudeln und Tomaten?"),
+    "code" to listOf("Schreibe ein Python-Skript, das Dateien nach Datum sortiert", "Erkläre den Unterschied zwischen Kotlin und Java", "Wie baue ich eine einfache To-do-App?"),
+    "tutor" to listOf("Erkläre mir den Dreisatz mit einem Beispiel", "Wie funktioniert die Lagerhaltung nach FIFO?", "Frag mich Vokabeln zu Englisch ab"),
+    "ideas" to listOf("Ideen für ein Geschenk an meine Schwester", "Eine Idee für ein eigenes Handyspiel", "Neue Namen für meine App"),
+    "duel" to listOf("Ist Homeoffice besser als Büro?", "Elektroauto oder Verbrenner?", "Sollte man Hausaufgaben abschaffen?"),
+    "write" to listOf("Schreibe eine freundliche Absage-E-Mail", "Formuliere einen Bewerbungsanfang", "Ein kurzer Text für eine Einladung"),
+)

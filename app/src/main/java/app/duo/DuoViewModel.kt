@@ -69,6 +69,7 @@ data class UiState(
     val image: String? = null,
     val imageThumb: ImageBitmap? = null,
     val judged: Boolean = false,
+    val theme: Int = 1,
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -87,6 +88,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private val store = ChatStore(app)
     private var chatId = newId()
     private var chatTitle = "Neuer Chat"
+    private var chatPinned = false
     private var profileId = prefs.lastProfile
     private fun newId() = java.util.UUID.randomUUID().toString().take(12)
     private fun allProfiles() = Profiles.builtins + Profiles.parse(prefs.profilesJson)
@@ -110,19 +112,19 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun syncMeta() = _ui.update {
-        it.copy(chats = store.list(), chatId = chatId, chatTitle = chatTitle, profiles = allProfiles(), profileId = profileId)
+        it.copy(chats = store.list(), chatId = chatId, chatTitle = chatTitle, profiles = allProfiles(), profileId = profileId, theme = prefs.theme)
     }
 
     private fun persist() {
         val msgs = _ui.value.msgs.filterNot { it.thinking || it.text.isBlank() }
-        if (msgs.isNotEmpty()) store.save(ChatMeta(chatId, chatTitle, profileId, System.currentTimeMillis()), msgs)
+        if (msgs.isNotEmpty()) store.save(ChatMeta(chatId, chatTitle, profileId, System.currentTimeMillis(), chatPinned), msgs)
         prefs.lastChat = chatId
         syncMeta()
     }
 
     fun newChat() {
         if (_ui.value.running) stop() else persist()
-        chatId = newId(); chatTitle = "Neuer Chat"; profileId = prefs.lastProfile
+        chatId = newId(); chatTitle = "Neuer Chat"; chatPinned = false; profileId = prefs.lastProfile
         _ui.update { it.copy(msgs = emptyList(), round = 0, agreed = false, claudeAgree = false, geminiAgree = false, pending = emptyList(), error = null, info = null) }
         syncMeta()
     }
@@ -131,7 +133,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         if (id == chatId && _ui.value.msgs.isNotEmpty()) return
         if (_ui.value.running) stop() else persist()
         val (meta, msgs) = store.load(id) ?: return
-        chatId = meta.id; chatTitle = meta.title; profileId = meta.profileId
+        chatId = meta.id; chatTitle = meta.title; profileId = meta.profileId; chatPinned = meta.pinned
         nextId = (msgs.maxOfOrNull { it.id } ?: 0L) + 1
         _ui.update { it.copy(msgs = msgs, round = 0, agreed = false, claudeAgree = false, geminiAgree = false, pending = emptyList(), error = null, info = null) }
         prefs.lastChat = chatId
@@ -142,6 +144,23 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         store.delete(id)
         if (id == chatId) { chatId = newId(); chatTitle = "Neuer Chat"; _ui.update { it.copy(msgs = emptyList(), round = 0, agreed = false, pending = emptyList()) } }
         syncMeta()
+    }
+
+    fun togglePin(id: String) {
+        val cur = store.list().firstOrNull { it.id == id } ?: return
+        store.setPinned(id, !cur.pinned)
+        if (id == chatId) chatPinned = !cur.pinned
+        syncMeta()
+    }
+
+    fun setTheme(v: Int) { prefs.theme = v; syncMeta() }
+
+    /** Unterbricht die laufende Antwort sofort und hört dir zu. */
+    fun interrupt() {
+        tts.stop()
+        job?.cancel()
+        _ui.update { it.copy(running = false, msgs = it.msgs.filterNot { m -> m.thinking }, wantListen = true) }
+        persist()
     }
 
     fun setProfile(id: String) { profileId = id; prefs.lastProfile = id; persist(); syncMeta() }
@@ -252,14 +271,51 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun showError(msg: String) = _ui.update { it.copy(error = msg) }
 
-    /** Liest Antworten vor: Claude mit tieferer, Gemini mit hellerer Stimmlage. */
-    private fun speak(who: Author, id: Long, text: String) {
+    private var ttsCounter = 0
+
+    /** Liest ein Textstück vor: Claude mit tieferer, Gemini mit hellerer Stimmlage. */
+    private fun speakChunk(who: Author, text: String) {
         if (!prefs.voiceOut || !ttsReady) return
         val clean = text.replace(Regex("[^\\p{L}\\p{N}\\p{P}\\s]"), "").trim()
         if (clean.isEmpty()) return
         tts.setPitch(when (who) { Author.Claude -> 0.9f; Author.Gemini -> 1.15f; else -> 1.0f })
         tts.setSpeechRate(1.05f)
-        tts.speak(clean, TextToSpeech.QUEUE_ADD, null, "m$id")
+        tts.speak(clean, TextToSpeech.QUEUE_ADD, null, "m${ttsCounter++}")
+    }
+
+    private fun lastSentenceEnd(s: String): Int {
+        for (i in s.indices.reversed()) {
+            if (s[i] in ".!?:\n" && (i == s.lastIndex || s[i + 1].isWhitespace())) return i + 1
+        }
+        return 0
+    }
+
+    /** Blendet eine noch unfertige STATUS-Zeile am Ende aus, solange die Antwort eintrifft. */
+    private fun stripStatusTail(t: String): String {
+        val i = t.lastIndexOf('\n')
+        val last = (if (i < 0) t else t.substring(i + 1)).trim().trim('*').uppercase()
+        val hide = last.isNotEmpty() && (last.startsWith("STATUS") || "STATUS: EINIG".startsWith(last) || "STATUS: OFFEN".startsWith(last))
+        return if (hide) (if (i < 0) "" else t.substring(0, i)) else t
+    }
+
+    /** Fragt eine KI, zeigt die Antwort live in der Blase und liest sie satzweise vor. Liefert den Rohtext. */
+    private suspend fun streamAsk(ai: Ai, who: Author, id: Long, system: String, user: String, mode: Mode, big: Boolean, img: String?, allowObjection: Boolean): String {
+        var spoken = 0
+        var lastUi = 0L
+        val raw = ai.ask(system, user, big, img) { full ->
+            val live = display(stripStatusTail(splitStatus(full).first), mode, live = true)
+            val now = System.currentTimeMillis()
+            if (now - lastUi >= 60 || live.length < 3) { lastUi = now; setMsg(Msg(id, who, live, thinking = live.isBlank())) }
+            if (mode == Mode.Project) {
+                val end = lastSentenceEnd(live)
+                if (end > spoken) { speakChunk(who, live.substring(spoken, end)); spoken = end }
+            }
+        }
+        val (body, agree) = splitStatus(raw)
+        val shown = display(body, mode)
+        setMsg(Msg(id, who, shown, thinking = false, objection = allowObjection && !agree))
+        speakChunk(who, if (mode == Mode.Project) shown.substring(minOf(spoken, shown.length)) else shown)
+        return raw
     }
 
     override fun onCleared() {
@@ -322,13 +378,10 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                         current = who
                         val id = nextId++
                         _ui.update { it.copy(msgs = it.msgs + Msg(id, who, "", thinking = true)) }
-                        val raw = (if (who == Author.Claude) claude else gemini).ask(systemFor(who, mode), userPrompt(goal, log, mode), big = mode == Mode.Dev, image = img)
+                        val raw = streamAsk(if (who == Author.Claude) claude else gemini, who, id, systemFor(who, mode), userPrompt(goal, log, mode), mode, mode == Mode.Dev, img, log.isNotEmpty())
                         val (body, agree) = splitStatus(raw)
                         log += who to body
                         if (agree) { if (who == Author.Claude) cA = true else gA = true } else { cA = false; gA = false }
-                        val shown = display(body, mode)
-                        speak(who, id, shown)
-                        reveal(id, who, shown, objection = !agree && log.size > 1)
                         _ui.update { it.copy(claudeAgree = cA, geminiAgree = gA) }
                         if (cA && gA) { agreed = true; break@loop }
                     }
@@ -339,10 +392,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                     val id = nextId++
                     _ui.update { it.copy(msgs = it.msgs + Msg(id, Author.Judge, "", thinking = true)) }
                     val judge: Ai = OpenAiCompatAi(prefs.judgeUrl.trim(), prefs.judgeKey.trim(), prefs.judgeModel.trim())
-                    val raw = judge.ask(judgeSystem, userPrompt(goal, log, mode) + "\n\nClaude und Gemini haben sich nicht geeinigt. Entscheide jetzt.", image = img)
-                    val body = splitStatus(raw).first
-                    speak(Author.Judge, id, body)
-                    reveal(id, Author.Judge, body, objection = false)
+                    streamAsk(judge, Author.Judge, id, judgeSystem, userPrompt(goal, log, mode) + "\n\nClaude und Gemini haben sich nicht geeinigt. Entscheide jetzt.", mode, false, img, false)
                     judged = true
                     _ui.update { it.copy(judged = true) }
                 }
@@ -454,18 +504,6 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun reveal(id: Long, who: Author, text: String, objection: Boolean) {
-        val words = text.split(" ")
-        val d = (2500L / maxOf(words.size, 1)).coerceIn(5L, 40L)
-        val sb = StringBuilder()
-        words.forEachIndexed { i, w ->
-            if (i > 0) sb.append(' ')
-            sb.append(w)
-            setMsg(Msg(id, who, sb.toString(), thinking = false, objection = objection))
-            delay(d)
-        }
-    }
-
     private fun setMsg(m: Msg) = _ui.update { s -> s.copy(msgs = s.msgs.map { if (it.id == m.id) m else it }) }
 
     private val judgeSystem = "Du bist der unabhängige Schiedsrichter im Dreierteam 'Duo'. Claude und Gemini haben sich nicht geeinigt. " +
@@ -510,10 +548,11 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         return raw.removeRange(m.range).trim() to (m.groupValues[1].uppercase() == "EINIG")
     }
 
-    private fun display(body: String, mode: Mode) =
-        when (mode) {
-            Mode.Icon -> body.replace(Regex("```[\\s\\S]*?```"), "🎨 (Icon-Entwurf aktualisiert)").trim()
-            Mode.Dev -> SourceBundle.summarize(body)
-            else -> body
-        }
+    private fun display(body: String, mode: Mode, live: Boolean = false): String = when (mode) {
+        Mode.Icon -> body.replace(Regex("```[\\s\\S]*?```"), "🎨 (Icon-Entwurf aktualisiert)")
+            .let { if (live) it.replace(Regex("```[\\s\\S]*$"), "🎨 (Entwurf wird geschrieben …)") else it }.trim()
+        Mode.Dev -> SourceBundle.summarize(body)
+            .let { if (live) it.replace(Regex("(?s)=== DATEI: ([^\\n]+?) ===.*$"), "📝 Änderungsvorschlag für $1 (wird geschrieben …)") else it }
+        else -> body
+    }
 }

@@ -8,7 +8,11 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-private fun post(url: String, headers: Map<String, String>, body: String, readTimeoutMs: Int = 120_000): String {
+/**
+ * Schickt eine Anfrage und liest die Antwort als Server-Sent-Events Zeile für Zeile.
+ * [onData] bekommt den Inhalt jeder "data:"-Zeile (ohne Präfix).
+ */
+private fun postStream(url: String, headers: Map<String, String>, body: String, readTimeoutMs: Int, onData: (String) -> Unit) {
     val c = URL(url).openConnection() as HttpURLConnection
     try {
         c.requestMethod = "POST"
@@ -19,50 +23,59 @@ private fun post(url: String, headers: Map<String, String>, body: String, readTi
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         c.outputStream.use { it.write(body.toByteArray()) }
         val code = c.responseCode
-        val stream = if (code in 200..299) c.inputStream else c.errorStream
-        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw IOException("HTTP $code: ${text.take(300)}")
-        return text
+        if (code !in 200..299) {
+            val text = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            throw IOException("HTTP $code: ${text.take(300)}")
+        }
+        c.inputStream.bufferedReader().use { r ->
+            while (true) {
+                val line = r.readLine() ?: break
+                if (line.startsWith("data:")) {
+                    val d = line.removePrefix("data:").trim()
+                    if (d.isNotEmpty() && d != "[DONE]") onData(d)
+                }
+            }
+        }
     } finally {
         c.disconnect()
     }
 }
 
 interface Ai {
-    suspend fun ask(system: String, user: String, big: Boolean = false, image: String? = null): String
+    /** Fragt die KI. [onDelta] bekommt laufend den bisherigen Gesamttext, während die Antwort eintrifft. */
+    suspend fun ask(system: String, user: String, big: Boolean = false, image: String? = null, onDelta: ((String) -> Unit)? = null): String
 }
 
 class ClaudeAi(private val key: String, private val model: String) : Ai {
-    override suspend fun ask(system: String, user: String, big: Boolean, image: String?): String = withContext(Dispatchers.IO) {
+    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val content0: Any = if (image == null) user else JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", image)))
             .put(JSONObject().put("type", "text").put("text", user))
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", if (big) 8000 else 3000)
+            .put("stream", true)
             .put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content0)))
             .toString()
-        val res = JSONObject(
-            post(
-                "https://api.anthropic.com/v1/messages",
-                mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"),
-                body,
-                if (big) 300_000 else 120_000,
-            )
-        )
-        val content = res.getJSONArray("content")
-        buildString {
-            for (i in 0 until content.length()) {
-                val b = content.getJSONObject(i)
-                if (b.optString("type") == "text") append(b.getString("text"))
+        val sb = StringBuilder()
+        postStream(
+            "https://api.anthropic.com/v1/messages",
+            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"),
+            body, if (big) 300_000 else 120_000,
+        ) { d ->
+            val o = JSONObject(d)
+            when (o.optString("type")) {
+                "content_block_delta" -> o.optJSONObject("delta")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { sb.append(it); onDelta?.invoke(sb.toString()) }
+                "error" -> throw IOException("HTTP 500: ${o.optJSONObject("error")?.optString("message").orEmpty()}")
             }
-        }.trim()
+        }
+        sb.toString().trim()
     }
 }
 
 class GeminiAi(private val key: String, private val model: String) : Ai {
-    override suspend fun ask(system: String, user: String, big: Boolean, image: String?): String = withContext(Dispatchers.IO) {
+    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val parts0 = JSONArray()
         if (image != null) parts0.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", image)))
         parts0.put(JSONObject().put("text", user))
@@ -71,39 +84,45 @@ class GeminiAi(private val key: String, private val model: String) : Ai {
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts0)))
             .put("generationConfig", JSONObject().put("maxOutputTokens", if (big) 16000 else 4096))
             .toString()
-        val res = JSONObject(
-            post(
-                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-                mapOf("x-goog-api-key" to key),
-                body,
-                if (big) 300_000 else 120_000,
-            )
-        )
-        val parts = res.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-        buildString {
-            for (i in 0 until parts.length()) append(parts.getJSONObject(i).optString("text"))
-        }.trim()
+        val sb = StringBuilder()
+        postStream(
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse",
+            mapOf("x-goog-api-key" to key),
+            body, if (big) 300_000 else 120_000,
+        ) { d ->
+            val parts = JSONObject(d).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return@postStream
+            var added = false
+            for (i in 0 until parts.length()) parts.getJSONObject(i).optString("text").takeIf { it.isNotEmpty() }?.let { sb.append(it); added = true }
+            if (added) onDelta?.invoke(sb.toString())
+        }
+        sb.toString().trim()
     }
 }
 
 /** Beliebige OpenAI-kompatible KI (Mistral, OpenAI, Groq, ...). Dient als Schiedsrichter. */
 class OpenAiCompatAi(private val url: String, private val key: String, private val model: String) : Ai {
-    override suspend fun ask(system: String, user: String, big: Boolean, image: String?): String = withContext(Dispatchers.IO) {
+    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val userContent: Any = if (image == null) user else JSONArray()
             .put(JSONObject().put("type", "text").put("text", user))
             .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$image")))
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", if (big) 8000 else 3000)
+            .put("stream", true)
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", userContent)))
             .toString()
-        val res = JSONObject(post(url, mapOf("Authorization" to "Bearer $key"), body, 180_000))
-        val c = res.getJSONArray("choices").getJSONObject(0).getJSONObject("message").opt("content")
-        when (c) {
-            is JSONArray -> buildString { for (i in 0 until c.length()) append(c.getJSONObject(i).optString("text")) }
-            else -> c?.toString().orEmpty()
-        }.trim()
+        val sb = StringBuilder()
+        postStream(url, mapOf("Authorization" to "Bearer $key"), body, 180_000) { d ->
+            val t = JSONObject(d).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.opt("content")
+            val piece = when (t) {
+                is String -> t
+                is JSONArray -> buildString { for (i in 0 until t.length()) append(t.optJSONObject(i)?.optString("text").orEmpty()) }
+                else -> ""
+            }
+            if (piece.isNotEmpty()) { sb.append(piece); onDelta?.invoke(sb.toString()) }
+        }
+        sb.toString().trim()
     }
 }

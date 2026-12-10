@@ -27,6 +27,7 @@ class Prefs(ctx: Context) {
     var judgeModel: String get() = get("jm", "mistral-small-latest"); set(v) = put("jm", v)
     val hasJudge get() = judgeKey.isNotBlank() && judgeUrl.startsWith("http")
     var length: Int get() = sp.getInt("len", 1); set(v) = sp.edit().putInt("len", v.coerceIn(0, 2)).apply()
+    var theme: Int get() = sp.getInt("theme", 1); set(v) = sp.edit().putInt("theme", v.coerceIn(0, 2)).apply()
     var iconSpec: String get() = get("icon", ""); set(v) = put("icon", v)
     val hasKeys get() = claudeKey.isNotBlank() && geminiKey.isNotBlank()
 }
