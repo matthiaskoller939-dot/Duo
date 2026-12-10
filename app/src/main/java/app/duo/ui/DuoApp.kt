@@ -100,6 +100,7 @@ fun DuoApp(vm: DuoViewModel) {
     var showChats by rememberSaveable { mutableStateOf(false) }
     var showMauern by rememberSaveable { mutableStateOf(false) }
     var showApps by rememberSaveable { mutableStateOf(false) }
+    var showAgenten by rememberSaveable { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var editProfile by remember { mutableStateOf<Profile?>(null) }
@@ -171,6 +172,7 @@ fun DuoApp(vm: DuoViewModel) {
                     Text("Duo", style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush))
                     Text(s.chatTitle + " ✎", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clickable { renaming = true })
                 }
+                GlassIconButton("🎭", onClick = { showAgenten = true })
                 GlassIconButton("💬", onClick = { showChats = true })
                 GlassIconButton("⚙️", onClick = { showSettings = true })
             }
@@ -375,6 +377,7 @@ fun DuoApp(vm: DuoViewModel) {
             }
         }
         Confetti(fire = celebrate)
+        if (showAgenten) app.duo.agenten.AgentenHost(onClose = { showAgenten = false })
     }
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
