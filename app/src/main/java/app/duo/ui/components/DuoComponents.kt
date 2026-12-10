@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.duo.ui.theme.DuoColors
 import app.duo.ui.theme.DuoTheme
 
@@ -215,25 +216,15 @@ fun ChatBubble(
     modifier: Modifier = Modifier,
     thinking: Boolean = false,
     objection: Boolean = false,
+    active: Boolean = false,
+    agree: Boolean = false,
 ) {
     val extras = DuoTheme.extras
-    val color = when (author) {
-        Author.Claude -> extras.claude
-        Author.Gemini -> extras.gemini
-        Author.User -> MaterialTheme.colorScheme.onSurfaceVariant
-        Author.Judge -> androidx.compose.ui.graphics.Color(0xFFB794F6)
-    }
+    val color = authorColor(author)
     val shape = when (author) {
-        Author.Claude -> RoundedCornerShape(24.dp, 24.dp, 24.dp, 6.dp)
-        Author.Gemini -> RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp)
-        Author.User -> RoundedCornerShape(24.dp)
-        Author.Judge -> RoundedCornerShape(24.dp)
-    }
-    val align = when (author) {
-        Author.Claude -> Alignment.Start
-        Author.Gemini -> Alignment.End
-        Author.User -> Alignment.CenterHorizontally
-        Author.Judge -> Alignment.CenterHorizontally
+        Author.Claude -> RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp)
+        Author.Gemini -> RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)
+        else -> RoundedCornerShape(22.dp)
     }
     val name = when (author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Du"; Author.Judge -> thirdName }
 
@@ -255,32 +246,46 @@ fun ChatBubble(
         }
     }
 
-    Column(
+    val borderBrush = if (objection) Brush.linearGradient(listOf(extras.danger, extras.danger))
+    else Brush.linearGradient(listOf(color.copy(alpha = if (active) 0.95f else 0.65f), color.copy(alpha = 0.08f)))
+
+    val bubble: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
+            Text(name, style = MaterialTheme.typography.labelLarge, color = color, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+            Box(
+                Modifier
+                    .then(if (active && !extras.lowPower) Modifier.shadow(16.dp, shape, ambientColor = color, spotColor = color) else Modifier)
+                    .background(MaterialTheme.colorScheme.background, shape)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), shape)
+                    .background(if (objection) extras.danger.copy(alpha = 0.16f) else color.copy(alpha = 0.10f), shape)
+                    .border(1.dp, borderBrush, shape)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                if (thinking) ThinkingIndicator(color)
+                else Text(
+                    richText(text, color), style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground, lineHeight = 24.sp,
+                )
+            }
+        }
+    }
+
+    Box(
         modifier
             .fillMaxWidth()
             .graphicsLayer { translationY = (1f - appear) * 60f; translationX = shake.value; alpha = appear.coerceIn(0f, 1f) },
-        horizontalAlignment = align,
     ) {
-        Text(name, style = MaterialTheme.typography.labelLarge, color = color, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-        Box(
-            Modifier
-                .fillMaxWidth(0.84f)
-                .then(
-                    if (author != Author.User && !extras.lowPower)
-                        Modifier.shadow(14.dp, shape, ambientColor = color, spotColor = color) else Modifier
-                )
-                .then(if (objection) Modifier.border(1.5.dp, extras.danger, shape) else Modifier)
-                .background(MaterialTheme.colorScheme.background, shape)
-                .background(
-                    if (objection) extras.danger.copy(alpha = 0.18f) else color.copy(alpha = 0.16f),
-                    shape,
-                )
-                .padding(16.dp),
-        ) {
-            if (thinking) ThinkingIndicator(color)
-            else Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground)
+        when (author) {
+            Author.User -> bubble(Modifier.fillMaxWidth(0.8f).align(Alignment.Center))
+            Author.Gemini -> Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                bubble(Modifier.fillMaxWidth(0.82f))
+                AuthorAvatar(author, Modifier.padding(bottom = 4.dp), 30.dp, active, agree)
+            }
+            else -> Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                AuthorAvatar(author, Modifier.padding(bottom = 4.dp), 30.dp, active, agree)
+                bubble(Modifier.fillMaxWidth(0.82f))
+            }
         }
-        Spacer(Modifier.size(2.dp))
     }
 }
 

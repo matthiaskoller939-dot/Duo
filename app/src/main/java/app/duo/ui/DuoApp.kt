@@ -11,6 +11,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.Image
+import app.duo.ui.components.ActionChip
+import app.duo.ui.components.duoPressable
+import app.duo.ui.components.AuroraBackground
+import app.duo.ui.components.Confetti
+import app.duo.ui.components.DuoMark
+import app.duo.ui.components.GlassIconButton
+import app.duo.ui.components.OrbitLogo
+import app.duo.ui.components.TeamStatus
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -126,169 +142,204 @@ fun DuoApp(vm: DuoViewModel) {
     }
     LaunchedEffect(s.agreed) { if (s.agreed) haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding().navigationBarsPadding().imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Titelzeile
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val icon = s.iconBitmap
-            if (icon != null) Image(icon, "Duo-Icon", Modifier.size(40.dp).clip(CircleShape))
-            else Box(Modifier.size(40.dp).background(extras.brandBrush, CircleShape))
-            Column(Modifier.weight(1f)) {
-                Text("Duo", style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush))
-                Text(s.chatTitle + " ✎", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clickable { renaming = true })
-            }
-            TextButton(onClick = { showChats = true }) { Text("Chats", color = extras.textMuted) }
-            TextButton(onClick = { showSettings = true }) { Text("⚙", color = extras.textMuted) }
-        }
+    var celebrate by remember { mutableIntStateOf(0) }
+    LaunchedEffect(s.agreed) { if (s.agreed) celebrate++ }
+    val activeAuthor = if (s.running) s.msgs.lastOrNull()?.author?.takeIf { it != Author.User } else null
+    val canSend = task.isNotBlank() || s.image != null
 
-        // Profile
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(s.profiles, key = { it.id }) { pr ->
-                val sel = pr.id == s.profileId
-                Box(
-                    Modifier.clip(MaterialTheme.shapes.large)
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(BorderStroke(if (sel) 2.dp else 1.dp, if (sel) extras.claude else extras.textMuted.copy(alpha = 0.3f)), MaterialTheme.shapes.large)
-                        .clickable(enabled = !s.running) { vm.setProfile(pr.id) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) { Text("${pr.emoji} ${pr.name}", color = if (sel) MaterialTheme.colorScheme.onSurface else extras.textMuted, style = MaterialTheme.typography.bodyMedium) }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        AuroraBackground(third = s.thirdActive)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding().navigationBarsPadding().imePadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Kopfzeile
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val icon = s.iconBitmap
+                if (icon != null) Image(icon, "Duo-Icon", Modifier.size(42.dp).clip(CircleShape)) else DuoMark(size = 42.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Duo", style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush))
+                    Text(s.chatTitle + " ✎", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clickable { renaming = true })
+                }
+                GlassIconButton("💬", onClick = { showChats = true })
+                GlassIconButton("⚙️", onClick = { showSettings = true })
             }
-            item {
-                Row {
-                    TextButton(onClick = { editProfile = s.profiles.firstOrNull { it.id == s.profileId } }) { Text("✎", color = extras.textMuted) }
-                    TextButton(onClick = { editProfile = Profile(vm.newProfileId(), "", "⭐", "Du bist Claude im Zweierteam 'Duo'. ", "Du bist Gemini im Zweierteam 'Duo'. ") }) { Text("＋", color = extras.textMuted) }
+
+            // Profile
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(s.profiles, key = { it.id }) { pr ->
+                    val sel = pr.id == s.profileId
+                    val chip = RoundedCornerShape(50)
+                    Box(
+                        Modifier.clip(chip)
+                            .background(if (sel) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                            .border(if (sel) 1.5.dp else 1.dp, if (sel) extras.brandBrush else Brush.linearGradient(listOf(extras.textMuted.copy(alpha = 0.3f), extras.textMuted.copy(alpha = 0.3f))), chip)
+                            .clickable(enabled = !s.running) { vm.setProfile(pr.id) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) { Text("${pr.emoji} ${pr.name}", color = if (sel) MaterialTheme.colorScheme.onSurface else extras.textMuted, style = MaterialTheme.typography.labelLarge) }
+                }
+                item {
+                    Row {
+                        TextButton(onClick = { editProfile = s.profiles.firstOrNull { it.id == s.profileId } }) { Text("✎", color = extras.textMuted) }
+                        TextButton(onClick = { editProfile = Profile(vm.newProfileId(), "", "⭐", "Du bist Claude im Zweierteam 'Duo'. ", "Du bist Gemini im Zweierteam 'Duo'. ") }) { Text("＋", color = extras.textMuted) }
+                    }
                 }
             }
-        }
 
-        // Update-Hinweis
-        s.update?.let { u ->
-            DuoCard(glow = extras.agree) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Neue Version v${u.version} verfügbar", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                        val p = s.updateProgress
-                        if (p != null) Text("Lädt … ${(p * 100).toInt()}%", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+            // Update-Hinweis
+            s.update?.let { u ->
+                DuoCard(glow = extras.agree) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Neue Version v${u.version} verfügbar", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                            val p = s.updateProgress
+                            if (p != null) Text("Lädt … ${(p * 100).toInt()}%", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (s.updateProgress == null) DuoButton("Update", onClick = vm::installUpdate)
                     }
-                    if (s.updateProgress == null) DuoButton("Update", onClick = vm::installUpdate)
                 }
             }
-        }
 
-        // Statusleiste: Runde und Einigungs-Lampen
-        if (s.round > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Runde ${s.round} von ${s.maxRounds}", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Lamp(s.claudeAgree, extras.claude)
-                Spacer(Modifier.width(8.dp))
-                Lamp(s.geminiAgree, extras.gemini)
-                if (s.thirdActive) { Spacer(Modifier.width(8.dp)); Lamp(s.thirdAgree, Color(0xFFB794F6)) }
-            }
-        }
+            // Team-Status
+            if (s.round > 0) TeamStatus(activeAuthor, s.claudeAgree, s.geminiAgree, s.thirdAgree, s.thirdActive, s.round, s.maxRounds)
 
-        // Chat
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (s.msgs.isEmpty()) {
-                Column(Modifier.align(Alignment.Center).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Wähle oben ein Profil und gib unten eine Aufgabe ein. Claude und Gemini legen von selbst los und sprechen sich ab, bis beide einverstanden sind.",
-                        color = extras.textMuted,
-                    )
-                    Text("Zum Ausprobieren:", color = extras.textMuted, style = MaterialTheme.typography.bodyMedium)
-                    (HINTS[s.profileId] ?: HINTS.getValue("std")).forEach { h ->
-                        Text("• $h", color = extras.claude, modifier = Modifier.clickable { task = h }.padding(vertical = 4.dp))
+            // Chat
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (s.msgs.isEmpty()) {
+                    Column(
+                        Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OrbitLogo(third = s.thirdActive)
+                        Text(
+                            if (s.thirdActive) "Drei KIs. Ein Ergebnis." else "Zwei KIs. Ein Ergebnis.",
+                            style = MaterialTheme.typography.headlineMedium.copy(brush = extras.brandBrush),
+                        )
+                        Text(
+                            "Stell deine Frage. Sie diskutieren, widersprechen sich und hören erst auf, wenn alle einverstanden sind.",
+                            color = extras.textMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        (HINTS[s.profileId] ?: HINTS.getValue("std")).forEach { h ->
+                            val card = RoundedCornerShape(18.dp)
+                            Box(
+                                Modifier.fillMaxWidth().clip(card)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+                                    .border(1.dp, extras.textMuted.copy(alpha = 0.22f), card)
+                                    .clickable { task = h }.padding(horizontal = 16.dp, vertical = 14.dp)
+                            ) { Text(h, color = MaterialTheme.colorScheme.onSurface) }
+                        }
                     }
+                } else {
+                    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                        itemsIndexed(s.msgs, key = { _, m -> m.id }) { i, m ->
+                            val isLast = i == s.msgs.lastIndex
+                            val agrees = when (m.author) { Author.Claude -> s.claudeAgree; Author.Gemini -> s.geminiAgree; Author.Judge -> s.thirdAgree; else -> false } && isLastOf(s.msgs, i)
+                            ChatBubble(
+                                m.author, m.text, thinking = m.thinking, objection = m.objection,
+                                active = s.running && isLast, agree = agrees,
+                                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = {
+                                    clipboard.setText(AnnotatedString(m.text))
+                                    android.widget.Toast.makeText(ctx, "Kopiert", android.widget.Toast.LENGTH_SHORT).show()
+                                }),
+                            )
+                        }
+                        if (s.pending.isNotEmpty()) item {
+                            DuoCard(glow = extras.claude, modifier = Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Vorschlag der KIs", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    s.pending.forEach { Text("• " + it.path.substringAfterLast('/'), color = extras.textMuted, style = MaterialTheme.typography.bodyMedium) }
+                                    if (s.publishing) Text("Sende an GitHub …", color = extras.textMuted)
+                                    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        DuoButton("An GitHub senden", onClick = vm::publishPending, modifier = Modifier.weight(1f))
+                                        DuoButton("Verwerfen", onClick = vm::discardPending, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                        if (!s.running && s.mode == Mode.Project && s.msgs.lastOrNull()?.author.let { it == Author.Claude || it == Author.Gemini || it == Author.Judge }) item {
+                            val ok = s.agreed || s.judged
+                            DuoCard(glow = if (ok) extras.agree else null, modifier = Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(if (ok) "✨" else "💭", style = MaterialTheme.typography.headlineMedium)
+                                        Text(
+                                            if (s.agreed) (if (s.thirdActive) "Alle drei sind sich einig!" else "Beide sind sich einig!") else if (s.judged) "Der Schiedsrichter hat entschieden." else "Noch keine Einigung.",
+                                            style = MaterialTheme.typography.titleMedium, color = if (ok) extras.agree else extras.textMuted,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        DuoButton("Antwort kopieren", onClick = { clipboard.setText(AnnotatedString(vm.lastAnswer())) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
+                                        DuoButton("Chat teilen", onClick = {
+                                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.chatText()), null))
+                                        }, modifier = Modifier.weight(1f))
+                                    }
+                                    DuoButton("Weiter diskutieren", onClick = vm::continueDiscussion, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            s.error?.let { Text(it, color = extras.danger, style = MaterialTheme.typography.bodyMedium) }
+            s.info?.let { Text(it, color = extras.agree, style = MaterialTheme.typography.bodyMedium) }
+
+            // Eingabe / Stopp
+            if (s.running) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DuoButton("🎤 Unterbrechen", onClick = vm::interrupt, modifier = Modifier.weight(1f))
+                    DuoButton("Stopp", onClick = vm::stop, style = DuoButtonStyle.Danger, modifier = Modifier.weight(1f))
                 }
             } else {
-                LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(s.msgs, key = { it.id }) { m ->
-                        ChatBubble(
-                            m.author, m.text, thinking = m.thinking, objection = m.objection,
-                            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = {
-                                clipboard.setText(AnnotatedString(m.text))
-                                android.widget.Toast.makeText(ctx, "Kopiert", android.widget.Toast.LENGTH_SHORT).show()
-                            }),
-                        )
-                    }
-                    if (s.pending.isNotEmpty()) item {
-                        DuoCard(glow = extras.claude, modifier = Modifier.fillMaxWidth()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Vorschlag der beiden", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                                s.pending.forEach { Text("• " + it.path.substringAfterLast('/'), color = extras.textMuted, style = MaterialTheme.typography.bodyMedium) }
-                                if (s.publishing) Text("Sende an GitHub …", color = extras.textMuted)
-                                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DuoButton("An GitHub senden", onClick = vm::publishPending, modifier = Modifier.weight(1f))
-                                    DuoButton("Verwerfen", onClick = vm::discardPending, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
-                                }
-                            }
+                val bar = RoundedCornerShape(28.dp)
+                Column(
+                    Modifier.fillMaxWidth().clip(bar)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                        .border(1.dp, Brush.linearGradient(listOf(extras.claude.copy(alpha = 0.55f), extras.gemini.copy(alpha = 0.55f))), bar)
+                        .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    s.imageThumb?.let { th ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Image(th, "Angehängtes Foto", Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
+                            Text("Foto angehängt", color = extras.textMuted, modifier = Modifier.weight(1f))
+                            TextButton(onClick = vm::clearImage) { Text("Entfernen", color = extras.danger) }
                         }
                     }
-                    if (!s.running && s.mode == Mode.Project && s.msgs.lastOrNull()?.author.let { it == Author.Claude || it == Author.Gemini || it == Author.Judge }) item {
-                        DuoCard(glow = if (s.agreed || s.judged) extras.agree else null, modifier = Modifier.fillMaxWidth()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(if (s.agreed) (if (s.thirdActive) "Alle drei sind sich einig!" else "Beide sind sich einig!") else if (s.judged) "Der Schiedsrichter hat entschieden." else "Noch keine Einigung.", style = MaterialTheme.typography.titleMedium, color = if (s.agreed || s.judged) extras.agree else extras.textMuted)
-                                DuoButton("Weiter diskutieren", onClick = vm::continueDiscussion, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DuoButton("Antwort kopieren", onClick = { clipboard.setText(AnnotatedString(vm.lastAnswer())) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
-                                    DuoButton("Chat teilen", onClick = {
-                                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, vm.chatText()), null))
-                                    }, modifier = Modifier.weight(1f))
-                                }
-                            }
+                    TextField(
+                        value = task, onValueChange = { task = it },
+                        placeholder = { Text("Was möchtest du wissen oder bauen?") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 5,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionChip("🖼 Foto", onClick = { gallery.launch("image/*") })
+                            ActionChip("📷", onClick = { takePhoto() })
+                            ActionChip("🎨 Icon", onClick = { vm.clearMessages(); vm.startIcon() })
+                            ActionChip("🛠 Entwickeln", onClick = { vm.clearMessages(); vm.startDev(task); task = "" })
                         }
+                        GlassIconButton("🎤", onClick = { listen() })
+                        Box(
+                            Modifier.size(46.dp)
+                                .duoPressable(enabled = canSend) { vm.clearMessages(); vm.start(task); task = "" }
+                                .background(if (canSend) extras.brandBrush else Brush.linearGradient(listOf(extras.textMuted.copy(alpha = 0.3f), extras.textMuted.copy(alpha = 0.3f))), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("↑", style = MaterialTheme.typography.titleMedium, color = Color.Black) }
                     }
                 }
             }
         }
-
-        s.error?.let { Text(it, color = extras.danger, style = MaterialTheme.typography.bodyMedium) }
-        s.info?.let { Text(it, color = extras.agree, style = MaterialTheme.typography.bodyMedium) }
-
-        // Eingabe / Stopp
-        if (s.running) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DuoButton("🎤 Unterbrechen", onClick = vm::interrupt, modifier = Modifier.weight(1f))
-                DuoButton("Stopp", onClick = vm::stop, style = DuoButtonStyle.Danger, modifier = Modifier.weight(1f))
-            }
-        } else {
-            TextField(
-                value = task, onValueChange = { task = it },
-                placeholder = { Text("Was möchtest du bauen?") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            s.imageThumb?.let { th ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Image(th, "Angehängtes Foto", Modifier.size(56.dp).clip(MaterialTheme.shapes.small))
-                    Text("Foto angehängt", color = extras.textMuted, modifier = Modifier.weight(1f))
-                    TextButton(onClick = vm::clearImage) { Text("Entfernen", color = extras.danger) }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DuoButton("🖼 Galerie", onClick = { gallery.launch("image/*") }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
-                DuoButton("📷 Kamera", onClick = { takePhoto() }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DuoButton("🎤 Sprechen", onClick = { listen() }, modifier = Modifier.weight(1f))
-                DuoButton("Los geht's", onClick = { vm.clearMessages(); vm.start(task); task = "" }, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DuoButton("Icon entwerfen", onClick = { vm.clearMessages(); vm.startIcon() }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
-                DuoButton("App weiterentwickeln", onClick = { vm.clearMessages(); vm.startDev(task) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
-            }
-        }
+        Confetti(fire = celebrate)
     }
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
@@ -502,3 +553,6 @@ private val HINTS = mapOf(
     "duel" to listOf("Ist Homeoffice besser als Büro?", "Elektroauto oder Verbrenner?", "Sollte man Hausaufgaben abschaffen?"),
     "write" to listOf("Schreibe eine freundliche Absage-E-Mail", "Formuliere einen Bewerbungsanfang", "Ein kurzer Text für eine Einladung"),
 )
+
+/** Nur die letzte Nachricht jeder KI zeigt den Einigungs-Ring. */
+private fun isLastOf(msgs: List<app.duo.Msg>, i: Int) = msgs.drop(i + 1).none { it.author == msgs[i].author }
