@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,8 +72,12 @@ fun AppPreviewDialog(vm: DuoViewModel, p: AppPreview) {
                     Modifier.fillMaxHeight().aspectRatio(9f / 19f, matchHeightConstraintsFirst = true)
                         .clip(RoundedCornerShape(30.dp)).border(5.dp, Color(0xFF2A2F3A), RoundedCornerShape(30.dp)).background(Color.White),
                 ) {
+                    Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxWidth().height(20.dp).background(Color(0xFF2A2F3A)), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(width = 54.dp, height = 7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF0B0D12)))
+                    }
                     AndroidView(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                         factory = { c ->
                             WebView(c).apply {
                                 settings.javaScriptEnabled = true
@@ -87,6 +93,7 @@ fun AppPreviewDialog(vm: DuoViewModel, p: AppPreview) {
                             }
                         },
                     )
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

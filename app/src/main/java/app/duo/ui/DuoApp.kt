@@ -231,12 +231,23 @@ fun DuoApp(vm: DuoViewModel) {
                             color = extras.textMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp),
                         )
                         Spacer(Modifier.height(4.dp))
+                        Text("💬 Fragen", color = extras.textMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.Start))
                         (HINTS[s.profileId] ?: HINTS.getValue("std")).forEach { h ->
                             val card = RoundedCornerShape(18.dp)
                             Box(
                                 Modifier.fillMaxWidth().clip(card)
                                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
                                     .border(1.dp, extras.textMuted.copy(alpha = 0.22f), card)
+                                    .clickable { task = h }.padding(horizontal = 16.dp, vertical = 14.dp)
+                            ) { Text(h, color = MaterialTheme.colorScheme.onSurface) }
+                        }
+                        Text("📱 Apps bauen (danach auf „📱 App“ tippen)", color = extras.textMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.Start).padding(top = 6.dp))
+                        APP_HINTS.forEach { h ->
+                            val card = RoundedCornerShape(18.dp)
+                            Box(
+                                Modifier.fillMaxWidth().clip(card)
+                                    .background(extras.claude.copy(alpha = 0.08f))
+                                    .border(1.dp, extras.claude.copy(alpha = 0.45f), card)
                                     .clickable { task = h }.padding(horizontal = 16.dp, vertical = 14.dp)
                             ) { Text(h, color = MaterialTheme.colorScheme.onSurface) }
                         }
@@ -293,6 +304,7 @@ fun DuoApp(vm: DuoViewModel) {
                                                 .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "PDF drucken / senden"))
                                         }
                                     }, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
+                                    if (s.mode == Mode.App) DuoButton("📱 Vorschau öffnen", onClick = vm::reopenPreview, modifier = Modifier.fillMaxWidth())
                                     DuoButton("Weiter diskutieren", onClick = vm::continueDiscussion, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
                                 }
                             }
@@ -579,6 +591,12 @@ private fun ProfileDialog(vm: DuoViewModel, start: Profile, onClose: () -> Unit)
         },
     )
 }
+
+private val APP_HINTS = listOf(
+    "Eine Lern-App für Sofia (Grundschule): Mathe, Deutsch und Sachkunde mit Sternen als Belohnung",
+    "Eine Einkaufsliste für Mama zum Abhaken, mit Kategorien",
+    "Ein Haushaltsbuch für mich: Ausgaben eintragen und Summe pro Monat sehen",
+)
 
 private val HINTS = mapOf(
     "std" to listOf("Plant mit mir eine Geburtstagsfeier für 10 Leute", "Wie lerne ich am besten für eine Prüfung?", "Was koche ich heute mit Nudeln und Tomaten?"),

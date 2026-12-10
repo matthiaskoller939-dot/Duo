@@ -93,7 +93,7 @@ fun DuoButton(
     val shape = MaterialTheme.shapes.medium
     val bg = when (style) {
         DuoButtonStyle.Brand -> Modifier.background(extras.brandBrush, shape)
-        DuoButtonStyle.Surface -> Modifier.background(MaterialTheme.colorScheme.surface, shape)
+        DuoButtonStyle.Surface -> Modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f), shape).border(1.dp, extras.textMuted.copy(alpha = 0.35f), shape)
         DuoButtonStyle.Danger -> Modifier.background(extras.danger, shape)
     }
     Box(

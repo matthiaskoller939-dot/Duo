@@ -261,7 +261,10 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun openApp(id: String) { appStore.load(id)?.let { p -> appId = id; appBase = p.html; _ui.update { it.copy(preview = p) } } }
 
-    fun closePreview() = _ui.update { it.copy(preview = null, apkStatus = null, apkUrl = null, apkFile = null) }
+    fun closePreview() { appBase = null; appId = null; _ui.update { it.copy(preview = null, apkStatus = null, apkUrl = null, apkFile = null) } }
+
+    /** Öffnet die zuletzt gebaute App nochmal in der Vorschau. */
+    fun reopenPreview() { appStore.list().firstOrNull()?.let { openApp(it.id) } }
 
     private var apkJob: Job? = null
     private var dropNote: String? = null
@@ -537,7 +540,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 val id = appId ?: ("a" + System.currentTimeMillis()).also { appId = it }
                 val name = AppStore.titleOf(html)
                 appStore.save(id, name, html)
-                appBase = html
+                appBase = null; appId = null
                 _ui.update { it.copy(preview = AppPreview(id, name, html), apps = appStore.list()) }
                 info = "App fertig und in 'Meine Apps' gespeichert. Die Vorschau ist offen."
             } else err = "Es kam keine vollständige App an. Nochmal versuchen, am besten mit einem etwas kürzeren Wunsch."
