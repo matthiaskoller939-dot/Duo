@@ -411,6 +411,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                             if (who != Author.Judge) throw e
                             _ui.update { st -> st.copy(msgs = st.msgs.filterNot { it.id == id }, thirdActive = false, thirdAgree = false, info = friendly(Author.Judge, e) + " Die beiden machen allein weiter.") }
                             team.remove(Author.Judge); ok.remove(Author.Judge)
+                            if (ok.containsAll(team)) { agreed = true; break@loop }
                             continue
                         }
                         val (body, agree) = splitStatus(raw, lenient = who == Author.Judge)
