@@ -286,7 +286,7 @@ fun DuoApp(vm: DuoViewModel) {
                 }
             }
 
-            s.error?.let { Text(it, color = extras.danger, style = MaterialTheme.typography.bodyMedium) }
+            s.error?.let { Text(it, color = extras.danger, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
             s.info?.let { Text(it, color = extras.agree, style = MaterialTheme.typography.bodyMedium) }
 
             // Eingabe / Stopp
