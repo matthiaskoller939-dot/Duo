@@ -188,6 +188,7 @@ fun DuoApp(vm: DuoViewModel) {
                 Lamp(s.claudeAgree, extras.claude)
                 Spacer(Modifier.width(8.dp))
                 Lamp(s.geminiAgree, extras.gemini)
+                if (s.thirdActive) { Spacer(Modifier.width(8.dp)); Lamp(s.thirdAgree, Color(0xFFB794F6)) }
             }
         }
 
@@ -231,7 +232,7 @@ fun DuoApp(vm: DuoViewModel) {
                     if (!s.running && s.mode == Mode.Project && s.msgs.lastOrNull()?.author.let { it == Author.Claude || it == Author.Gemini || it == Author.Judge }) item {
                         DuoCard(glow = if (s.agreed || s.judged) extras.agree else null, modifier = Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(if (s.agreed) "Beide sind sich einig!" else if (s.judged) "Der Schiedsrichter hat entschieden." else "Noch keine Einigung.", style = MaterialTheme.typography.titleMedium, color = if (s.agreed || s.judged) extras.agree else extras.textMuted)
+                                Text(if (s.agreed) (if (s.thirdActive) "Alle drei sind sich einig!" else "Beide sind sich einig!") else if (s.judged) "Der Schiedsrichter hat entschieden." else "Noch keine Einigung.", style = MaterialTheme.typography.titleMedium, color = if (s.agreed || s.judged) extras.agree else extras.textMuted)
                                 DuoButton("Weiter diskutieren", onClick = vm::continueDiscussion, style = DuoButtonStyle.Surface, modifier = Modifier.fillMaxWidth())
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     DuoButton("Antwort kopieren", onClick = { clipboard.setText(AnnotatedString(vm.lastAnswer())) }, style = DuoButtonStyle.Surface, modifier = Modifier.weight(1f))
@@ -326,6 +327,8 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var loop by mutableStateOf(p.voiceLoop)
     var auto by mutableStateOf(p.autoMerge)
     var jurl by mutableStateOf(p.judgeUrl)
+    var jname by mutableStateOf(p.judgeName)
+    var tmode by mutableStateOf(p.thirdMode)
     var len by mutableStateOf(p.length)
     var jkey by mutableStateOf(p.judgeKey)
     var jmodel by mutableStateOf(p.judgeModel)
@@ -339,7 +342,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
 
     fun save() {
         p.claudeKey = ck; p.geminiKey = gk; p.claudeModel = cm; p.geminiModel = gm
-        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.length = len; p.judgeUrl = jurl.trim(); p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
+        p.voiceOut = voice; p.voiceLoop = loop; p.autoMerge = auto; p.length = len; p.judgeUrl = jurl.trim(); p.judgeName = jname.trim(); p.thirdMode = tmode; app.duo.ui.components.thirdName = p.judgeName; p.judgeKey = jkey.trim(); p.judgeModel = jmodel.trim(); p.repo = repo.trim(); p.githubToken = token.trim(); p.maxRounds = rounds.toIntOrNull() ?: 5
     }
 
     AlertDialog(
@@ -352,8 +355,15 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
                 field("Claude Modell", cm) { cm = it }
                 field("Gemini API-Key", gk, true) { gk = it }
                 field("Gemini Modell", gm) { gm = it }
-                Text("Schiedsrichter (dritte KI, optional)", style = MaterialTheme.typography.titleMedium)
-                Text("Springt ein, wenn sich Claude und Gemini nicht einigen. Standard ist Mistral (kostenloser Key auf console.mistral.ai). Jede OpenAI-kompatible KI geht.", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+                Text("Dritte KI (optional)", style = MaterialTheme.typography.titleMedium)
+                Text("Diskutiert mit oder entscheidet nur bei Streit. Standard ist Mistral (kostenloser Key auf console.mistral.ai). Jede OpenAI-kompatible KI geht.", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodyMedium)
+                field("Name der dritten KI", jname) { jname = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("Diskutiert immer mit", "Nur bei Streit").forEachIndexed { i, label ->
+                        val v = if (i == 0) 1 else 0
+                        TextButton(onClick = { tmode = v }) { Text(label, color = if (tmode == v) DuoTheme.extras.claude else DuoTheme.extras.textMuted) }
+                    }
+                }
                 field("Schiedsrichter API-Key", jkey, true) { jkey = it }
                 field("Schiedsrichter Modell", jmodel) { jmodel = it }
                 field("Schiedsrichter Adresse", jurl) { jurl = it }

@@ -203,6 +203,9 @@ fun ThinkingIndicator(color: Color, modifier: Modifier = Modifier) {
 
 // ---------------------------------------------------------------- Chat-Blase
 
+/** Anzeigename der dritten KI (wird aus den Einstellungen gesetzt). */
+var thirdName: String = "Mistral"
+
 enum class Author { Claude, Gemini, User, Judge }
 
 @Composable
@@ -232,7 +235,7 @@ fun ChatBubble(
         Author.User -> Alignment.CenterHorizontally
         Author.Judge -> Alignment.CenterHorizontally
     }
-    val name = when (author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Du"; Author.Judge -> "Schiedsrichter" }
+    val name = when (author) { Author.Claude -> "Claude"; Author.Gemini -> "Gemini"; Author.User -> "Du"; Author.Judge -> thirdName }
 
     // Einfedern beim Erscheinen (Spring mit leichtem Nachfedern)
     var shown by remember { mutableStateOf(false) }
