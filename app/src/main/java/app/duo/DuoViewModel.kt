@@ -1,5 +1,6 @@
 package app.duo
 
+import app.duo.data.ApkBuilder
 import app.duo.data.AppStore
 import app.duo.data.AppMeta
 import app.duo.data.AppPreview
@@ -78,6 +79,9 @@ data class UiState(
     val theme: Int = 1,
     val apps: List<AppMeta> = emptyList(),
     val preview: AppPreview? = null,
+    val apkStatus: String? = null,
+    val apkUrl: String? = null,
+    val apkFile: String? = null,
 )
 
 class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -257,7 +261,28 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun openApp(id: String) { appStore.load(id)?.let { p -> appId = id; appBase = p.html; _ui.update { it.copy(preview = p) } } }
 
-    fun closePreview() = _ui.update { it.copy(preview = null) }
+    fun closePreview() = _ui.update { it.copy(preview = null, apkStatus = null, apkUrl = null, apkFile = null) }
+
+    private var apkJob: Job? = null
+
+    /** Baut aus der Vorschau-App eine echte APK (über GitHub) und lädt sie zum Teilen herunter. */
+    fun buildApk() {
+        val p = _ui.value.preview ?: return
+        if (apkJob?.isActive == true) return
+        apkJob = viewModelScope.launch {
+            _ui.update { it.copy(apkStatus = "Starte …", apkUrl = null, apkFile = null, error = null) }
+            val r = ApkBuilder.build(prefs.repo.trim(), prefs.githubToken.trim(), p.id, p.html) { st -> _ui.update { it.copy(apkStatus = st) } }
+            r.onSuccess { url ->
+                _ui.update { it.copy(apkStatus = "APK fertig, lade sie herunter …", apkUrl = url) }
+                runCatching { ApkBuilder.download(app, url, p.name) }
+                    .onSuccess { f -> _ui.update { it.copy(apkStatus = "APK ist fertig und bereit zum Teilen.", apkFile = f.absolutePath) } }
+                    .onFailure { e -> _ui.update { it.copy(apkStatus = "APK ist gebaut, aber der Download hat nicht geklappt: ${e.message}") } }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                _ui.update { it.copy(apkStatus = "Fehler: ${e.message ?: "unbekannt"}") }
+            }
+        }
+    }
 
     /** Die geöffnete App wird die Basis für den nächsten Änderungswunsch. */
     fun improveApp() {

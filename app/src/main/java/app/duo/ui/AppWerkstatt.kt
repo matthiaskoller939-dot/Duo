@@ -60,6 +60,7 @@ private fun shareFile(ctx: Context, f: File, mime: String, title: String) {
 @Composable
 fun AppPreviewDialog(vm: DuoViewModel, p: AppPreview) {
     val ctx = LocalContext.current
+    val st by vm.ui.collectAsStateWithLifecycle()
     var web by remember { mutableStateOf<WebView?>(null) }
     Dialog(onDismissRequest = { vm.closePreview() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color(0xFF0B0D12)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -106,6 +107,11 @@ fun AppPreviewDialog(vm: DuoViewModel, p: AppPreview) {
                 TextButton(onClick = { vm.improveApp() }) { Text("✏️ Ändern") }
                 TextButton(onClick = { vm.closePreview() }) { Text("Schließen") }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { vm.buildApk() }, enabled = st.apkFile == null) { Text("📦 Als echte APK bauen") }
+                st.apkFile?.let { path -> TextButton(onClick = { shareFile(ctx, File(path), "application/vnd.android.package-archive", "APK senden") }) { Text("📲 APK teilen") } }
+            }
+            st.apkStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8C0CC)) }
         }
     }
 }
