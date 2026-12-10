@@ -76,7 +76,27 @@ class ClaudeAi(private val key: String, private val model: String, private val s
 }
 
 class GeminiAi(private val key: String, private val model: String, private val search: Boolean = false) : Ai {
-    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
+    /** Ist das Wunschmodell überlastet oder gibt es nicht, probiert die App automatisch ein Ausweichmodell. */
+    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String {
+        val models = listOf(model, "gemini-2.5-flash-lite", "gemini-flash-latest").distinct()
+        var last: Exception? = null
+        for ((i, m) in models.withIndex()) {
+            var got = false
+            try {
+                return askModel(m, system, user, big, image) { got = true; onDelta?.invoke(it) }
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+                val msg = e.message.orEmpty()
+                val retryable = msg.startsWith("HTTP 503") || msg.startsWith("HTTP 429") || msg.startsWith("HTTP 500") || msg.startsWith("HTTP 404") || msg.startsWith("HTTP 502") || msg.startsWith("HTTP 504")
+                if (got || !retryable || i == models.lastIndex) throw e
+            }
+        }
+        throw last ?: IOException("Gemini antwortet nicht")
+    }
+
+    private suspend fun askModel(model: String, system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val parts0 = JSONArray()
         if (image != null) parts0.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", image)))
         parts0.put(JSONObject().put("text", user))
