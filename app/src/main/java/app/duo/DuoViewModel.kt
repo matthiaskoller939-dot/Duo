@@ -308,15 +308,32 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
     private suspend fun streamAsk(ai: Ai, who: Author, id: Long, system: String, user: String, mode: Mode, big: Boolean, img: String?, allowObjection: Boolean): String {
         var spoken = 0
         var lastUi = 0L
-        val raw = ai.ask(system, user, big, img) { full ->
-            val live = display(stripStatusTail(splitStatus(full).first), mode, live = true)
-            val now = System.currentTimeMillis()
-            if (now - lastUi >= 60 || live.length < 3) { lastUi = now; setMsg(Msg(id, who, live, thinking = live.isBlank())) }
-            if (mode == Mode.Project) {
-                val end = lastSentenceEnd(live)
-                if (end > spoken) { speakChunk(who, live.substring(spoken, end)); spoken = end }
+        var got = false
+        var attempt = 0
+        var rawOrNull: String? = null
+        while (rawOrNull == null) {
+            try {
+                rawOrNull = ai.ask(system, user, big, img) { full ->
+                    got = true
+                    val live = display(stripStatusTail(splitStatus(full).first), mode, live = true)
+                    val now = System.currentTimeMillis()
+                    if (now - lastUi >= 60 || live.length < 3) { lastUi = now; setMsg(Msg(id, who, live, thinking = live.isBlank())) }
+                    if (mode == Mode.Project) {
+                        val end = lastSentenceEnd(live)
+                        if (end > spoken) { speakChunk(who, live.substring(spoken, end)); spoken = end }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val m = e.message.orEmpty()
+                val transient = e is java.net.SocketTimeoutException || e is java.net.ConnectException || m.startsWith("HTTP 429") || m.startsWith("HTTP 5") || m.startsWith("HTTP 529")
+                if (got || attempt >= 1 || !transient) throw e
+                attempt++
+                delay(2500)
             }
         }
+        val raw = rawOrNull
         val (body, agree) = splitStatus(raw, lenient = who == Author.Judge)
         val shown = display(body, mode)
         setMsg(Msg(id, who, shown, thinking = false, objection = allowObjection && !agree))

@@ -330,7 +330,7 @@ fun DuoApp(vm: DuoViewModel) {
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             ActionChip("🖼 Foto", onClick = { gallery.launch("image/*") })
                             ActionChip("📷", onClick = { takePhoto() })
-                            ActionChip("🧱 Aufgaben", onClick = { showMauern = true })
+                            ActionChip("🎓 Üben", onClick = { showMauern = true })
                             ActionChip("🎨 Icon", onClick = { vm.clearMessages(); vm.startIcon() })
                             ActionChip("🛠 Entwickeln", onClick = { vm.clearMessages(); vm.startDev(task); task = "" })
                         }
@@ -349,7 +349,7 @@ fun DuoApp(vm: DuoViewModel) {
     }
 
     if (showSettings) SettingsDialog(vm, onClose = { showSettings = false })
-    if (showMauern) RechenmauernDialog(onClose = { showMauern = false })
+    if (showMauern) UebungDialog(onClose = { showMauern = false })
     if (showChats) ChatsDialog(vm, onClose = { showChats = false })
     if (renaming) {
         var t by remember { mutableStateOf(s.chatTitle) }
@@ -562,6 +562,7 @@ private val HINTS = mapOf(
     "tutor" to listOf("Erkläre mir den Dreisatz mit einem Beispiel", "Wie funktioniert die Lagerhaltung nach FIFO?", "Frag mich Vokabeln zu Englisch ab"),
     "ideas" to listOf("Ideen für ein Geschenk an meine Schwester", "Eine Idee für ein eigenes Handyspiel", "Neue Namen für meine App"),
     "duel" to listOf("Ist Homeoffice besser als Büro?", "Elektroauto oder Verbrenner?", "Sollte man Hausaufgaben abschaffen?"),
+    "tasks" to listOf("Erstelle 10 Rechenaufgaben bis 1000 für ein Kind in Klasse 3", "Mach ein Mini-Quiz zum Thema Lagerlogistik mit Lösungen", "Erstelle 8 Textaufgaben zum Einmaleins"),
     "write" to listOf("Schreibe eine freundliche Absage-E-Mail", "Formuliere einen Bewerbungsanfang", "Ein kurzer Text für eine Einladung"),
 )
 

@@ -138,7 +138,7 @@ fun RechenmauernDialog(onClose: () -> Unit) {
 }
 
 @Composable
-private fun Stein(text: String, ok: Boolean?, editable: Boolean, onChange: (String) -> Unit) {
+internal fun Stein(text: String, ok: Boolean?, editable: Boolean, onChange: (String) -> Unit) {
     val bg = when (ok) { true -> Color(0x5522C55E); false -> Color(0x55EF4444); null -> if (editable) Color(0x33FFB547) else Color(0x22888888) }
     Box(Modifier.width(66.dp).height(40.dp).clip(RoundedCornerShape(50)).background(bg), contentAlignment = Alignment.Center) {
         if (editable) {
