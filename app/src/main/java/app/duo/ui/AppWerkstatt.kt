@@ -116,7 +116,10 @@ fun AppPreviewDialog(vm: DuoViewModel, p: AppPreview) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(onClick = { vm.buildApk() }, enabled = st.apkFile == null) { Text("📦 Als echte APK bauen") }
-                st.apkFile?.let { path -> TextButton(onClick = { shareFile(ctx, File(path), "application/vnd.android.package-archive", "APK senden") }) { Text("📲 APK teilen") } }
+                st.apkFile?.let { path ->
+                    TextButton(onClick = { runCatching { app.duo.data.ApkBuilder.install(ctx, File(path)) } }) { Text("📲 Installieren") }
+                    TextButton(onClick = { shareFile(ctx, File(path), "application/vnd.android.package-archive", "APK senden") }) { Text("📤 APK") }
+                }
             }
             st.apkStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB8C0CC)) }
         }

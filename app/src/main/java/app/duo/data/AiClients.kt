@@ -47,7 +47,27 @@ interface Ai {
 }
 
 class ClaudeAi(private val key: String, private val model: String, private val search: Boolean = false) : Ai {
-    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
+    /** Ist das Wunschmodell überlastet oder gibt es nicht, probiert die App automatisch ein Ausweichmodell. */
+    override suspend fun ask(system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String {
+        val models = listOf(model, "claude-sonnet-5-5", "claude-haiku-5-5").distinct()
+        var last: Exception? = null
+        for ((i, m) in models.withIndex()) {
+            var got = false
+            try {
+                return askModel(m, system, user, big, image) { got = true; onDelta?.invoke(it) }
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+                val msg = e.message.orEmpty()
+                val retryable = listOf("HTTP 529", "HTTP 503", "HTTP 500", "HTTP 502", "HTTP 504", "HTTP 404", "HTTP 429").any { msg.startsWith(it) }
+                if (got || !retryable || i == models.lastIndex) throw e
+            }
+        }
+        throw last ?: IOException("Claude antwortet nicht")
+    }
+
+    private suspend fun askModel(model: String, system: String, user: String, big: Boolean, image: String?, onDelta: ((String) -> Unit)?): String = withContext(Dispatchers.IO) {
         val content0: Any = if (image == null) user else JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", image)))
             .put(JSONObject().put("type", "text").put("text", user))

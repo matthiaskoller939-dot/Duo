@@ -124,4 +124,15 @@ object ApkBuilder {
         } finally { c.disconnect() }
         f
     }
+
+    /** Öffnet den Android-Installer für die fertige APK (einmalig "Unbekannte Quellen" erlauben). */
+    fun install(ctx: Context, file: File) {
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }

@@ -1,5 +1,6 @@
 package app.duo
 
+import app.duo.data.HtmlTester
 import app.duo.data.ApkBuilder
 import app.duo.data.AppStore
 import app.duo.data.AppMeta
@@ -268,6 +269,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private var apkJob: Job? = null
     private var dropNote: String? = null
+    private var testNote: String? = null
 
     /** Baut aus der Vorschau-App eine echte APK (über GitHub) und lädt sie zum Teilen herunter. */
     fun buildApk() {
@@ -453,7 +455,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                     claudeAgree = false, geminiAgree = false, thirdAgree = false, thirdActive = thirdIn, error = null, info = null, wantListen = false, pending = emptyList(),
                 )
             }
-            dropNote = null
+            dropNote = null; testNote = null
             val log = mutableListOf<Pair<Author, String>>()
             val ok = mutableSetOf<Author>()
             var agreed = false
@@ -504,6 +506,13 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                     judged = true
                     _ui.update { it.copy(judged = true) }
                 }
+                if (mode == Mode.App) {
+                    val html0 = log.asReversed().firstNotNullOfOrNull { (_, t) -> AppStore.extractHtml(t) }
+                    if (html0 != null) {
+                        val fixed = testAndRepair(claude, task, html0)
+                        if (fixed != html0) log += Author.Claude to "```html\n$fixed\n```"
+                    }
+                }
                 finish(mode, log, agreed, judged)
                 if (mode == Mode.Project && prefs.voiceLoop) {
                     if (prefs.voiceOut) {
@@ -553,7 +562,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 else err = "Beide sind einig, aber es gibt keinen gültigen Änderungsvorschlag. Nochmal versuchen?"
             } else info = "Keine Einigung. Es wird nichts verändert."
         }
-        _ui.update { it.copy(running = false, agreed = agreed, info = listOfNotNull(info, dropNote).joinToString("\n").ifBlank { null }, error = err, pending = pending) }
+        _ui.update { it.copy(running = false, agreed = agreed, info = listOfNotNull(info, dropNote, testNote).joinToString("\n").ifBlank { null }, error = err, pending = pending) }
         persist()
     }
 
@@ -623,6 +632,39 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 "$name hat gerade ein Problem. Bitte später nochmal versuchen."
             else -> "Fehler bei $name: ${m.take(160)}"
         }
+    }
+
+    /** Testet die fertige App automatisch (Start, Knöpfe antippen) und lässt Claude gefundene Fehler bis zu zweimal reparieren. */
+    private suspend fun testAndRepair(claude: Ai, task: String, html0: String): String {
+        var html = html0
+        var repaired = false
+        for (round in 0..2) {
+            _ui.update { it.copy(info = if (round == 0) "🧪 Die App wird getestet …" else "🧪 Test nach Reparatur $round …") }
+            val errs = HtmlTester.test(app, html)
+            if (errs.isEmpty()) {
+                testNote = if (repaired) "🧪 Test: Fehler gefunden, Claude hat sie repariert, jetzt läuft alles." else "🧪 Test bestanden: Start und Knöpfe laufen ohne Fehler."
+                return html
+            }
+            if (round == 2) { testNote = "🧪 Test: ${errs.size} kleine Fehler sind geblieben (${errs.first().take(70)}). Bitte mit ✏️ Ändern nachbessern lassen."; return html }
+            _ui.update { it.copy(info = "🧪 ${errs.size} Fehler gefunden, Claude repariert …") }
+            val id = nextId++
+            _ui.update { it.copy(msgs = it.msgs + Msg(id, Author.Claude, "", thinking = true)) }
+            val prompt = "Aufgabe des Nutzers: $task\n\nDie App wurde automatisch getestet (Start und Antippen aller Knöpfe) und hat diese Fehler:\n- " +
+                errs.take(6).joinToString("\n- ") + "\n\nAktuelle App:\n```html\n$html\n```\n\nBehebe die Fehler, ändere sonst nichts, und liefere die KOMPLETTE korrigierte Datei in einem ```html Block. Beende mit 'STATUS: EINIG'."
+            val raw = try {
+                streamAsk(claude, Author.Claude, id, appSystem(Author.Claude), prompt, Mode.App, true, null, false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(msgs = it.msgs.filterNot { m -> m.id == id }) }
+                testNote = "🧪 Test fand Fehler, die Reparatur ging nicht (${friendly(Author.Claude, e)})"
+                return html
+            }
+            val fixed = AppStore.extractHtml(raw)
+            if (fixed == null) { testNote = "🧪 Test fand Fehler, Claude lieferte keine neue Datei."; return html }
+            html = fixed; repaired = true
+        }
+        return html
     }
 
     private fun setMsg(m: Msg) = _ui.update { s -> s.copy(msgs = s.msgs.map { if (it.id == m.id) m else it }) }

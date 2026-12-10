@@ -412,6 +412,7 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
     var token by mutableStateOf(p.githubToken)
     var rounds by mutableStateOf(p.maxRounds.toString())
     var show by mutableStateOf(false)
+    var adv by mutableStateOf(false)
     var voice by mutableStateOf(p.voiceOut)
     var loop by mutableStateOf(p.voiceLoop)
     var auto by mutableStateOf(p.autoMerge)
@@ -442,9 +443,13 @@ private fun SettingsDialog(vm: DuoViewModel, onClose: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 field("Claude API-Key", ck, true) { ck = it }
-                field("Claude Modell", cm) { cm = it }
                 field("Gemini API-Key", gk, true) { gk = it }
-                field("Gemini Modell", gm) { gm = it }
+                Text("Die KIs wählen ihr Modell selbst und wechseln bei Überlastung automatisch.", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { adv = !adv }) { Text(if (adv) "Erweitert ▾" else "Erweitert ▸", color = DuoTheme.extras.textMuted) }
+                if (adv) {
+                    field("Claude Modell", cm) { cm = it }
+                    field("Gemini Modell", gm) { gm = it }
+                }
                 Text("Dritte KI (optional)", style = MaterialTheme.typography.titleMedium)
                 Text("Diskutiert mit oder entscheidet nur bei Streit. Standard ist Mistral (kostenloser Key auf console.mistral.ai). Jede OpenAI-kompatible KI geht.", color = DuoTheme.extras.textMuted, style = MaterialTheme.typography.bodyMedium)
                 field("Name der dritten KI", jname) { jname = it }
