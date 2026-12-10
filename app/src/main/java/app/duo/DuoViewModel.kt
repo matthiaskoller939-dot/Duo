@@ -317,7 +317,7 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (end > spoken) { speakChunk(who, live.substring(spoken, end)); spoken = end }
             }
         }
-        val (body, agree) = splitStatus(raw)
+        val (body, agree) = splitStatus(raw, lenient = who == Author.Judge)
         val shown = display(body, mode)
         setMsg(Msg(id, who, shown, thinking = false, objection = allowObjection && !agree))
         speakChunk(who, if (mode == Mode.Project) shown.substring(minOf(spoken, shown.length)) else shown)
@@ -396,9 +396,9 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
                             team.remove(Author.Judge); ok.remove(Author.Judge)
                             continue
                         }
-                        val (body, agree) = splitStatus(raw)
+                        val (body, agree) = splitStatus(raw, lenient = who == Author.Judge)
                         log += who to body
-                        if (agree) ok += who else ok.clear()
+                        if (agree) ok += who else if (who == Author.Judge) ok.remove(who) else ok.clear()
                         _ui.update { it.copy(claudeAgree = Author.Claude in ok, geminiAgree = Author.Gemini in ok, thirdAgree = Author.Judge in ok) }
                         if (ok.containsAll(team)) { agreed = true; break@loop }
                     }
@@ -568,10 +568,10 @@ class DuoViewModel(private val app: Application) : AndroidViewModel(app) {
         return "Aufgabe: $task\n\nVerlauf bisher:\n$transcript\n\nDu bist dran.$extra"
     }
 
-    private fun splitStatus(raw: String): Pair<String, Boolean> {
-        val re = Regex("(?im)^\\s*\\**STATUS:\\s*(EINIG|OFFEN)\\**\\s*$")
-        val m = re.findAll(raw).lastOrNull() ?: return raw.trim() to false
-        return raw.removeRange(m.range).trim() to (m.groupValues[1].uppercase() == "EINIG")
+    private fun splitStatus(raw: String, lenient: Boolean = false): Pair<String, Boolean> {
+        val re = Regex("(?im)^[\\s>*_#-]*status\\s*[:=\\-–]?\\s*[*_]*\\s*(einig|offen)\\b[^\\n]*$")
+        val m = re.findAll(raw).lastOrNull() ?: return raw.trim() to lenient
+        return raw.removeRange(m.range).trim() to (m.groupValues[1].lowercase() == "einig")
     }
 
     private fun display(body: String, mode: Mode, live: Boolean = false): String = when (mode) {
